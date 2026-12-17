@@ -61,6 +61,12 @@ tasks:
     cmds:
       - uv run pytest -q
 
+  analysis:worker:
+    desc: Run the analysis worker (NDJSON requests on stdin, events on stdout)
+    dir: analysis
+    cmds:
+      - uv run mutor-worker
+
   analysis:lint:
     desc: Lint and format-check the Python analysis code
     dir: analysis

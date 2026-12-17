@@ -16,5 +16,6 @@ Requires Rust (MSVC toolchain), LLVM (`task setup`, requires scoop) and [Task](h
 | `task check` | Run format check, lint and tests (Rust and Python) |
 | `task analysis:setup` | Install the Python analysis environment with uv (`uv sync`) |
 | `task analysis:test` | Run the Python analysis tests (`uv run pytest -q`) |
+| `task analysis:worker` | Run the analysis worker: newline-delimited JSON requests on stdin, progress/result/error events on stdout (`uv run mutor-worker`) |
 | `task analysis:lint` | Lint and format-check the Python analysis code (`ruff check` and `ruff format --check`) |
 | `task engine:play -- <file>... [--speed X] [--loop START END] [--reverse] [--mute N] [--solo N]` | Play audio files through the engine, e.g. `task engine:play -- "C:\Music\song.mp3" --speed 0.75 --loop 30 45`. A `--loop` session runs until Ctrl+C |

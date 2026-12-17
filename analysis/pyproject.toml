@@ -17,8 +17,16 @@ dependencies = [
   "numpy",
 ]
 
+[project.scripts]
+mutor-worker = "mutor_analysis.worker:main"
+
 [dependency-groups]
 dev = ["pytest", "ruff"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = ["network: needs internet", "slow: long-running"]
+addopts = "-m 'not network'"
 
 [build-system]
 requires = ["hatchling"]
@@ -43,4 +51,5 @@ explicit = true
 madmom = ["cython", "numpy", "setuptools"]
 
 [tool.uv]
+# Windows-only: demucs 4.1 can't resolve torch on macOS x86_64.
 environments = ["sys_platform == 'win32'"]
