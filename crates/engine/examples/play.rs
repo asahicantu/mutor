@@ -91,18 +91,27 @@ fn run(args: &Args) -> Result<(), String> {
     if let Some(speed) = args.speed {
         cmds.push(Command::SetSpeed(speed));
     }
+    // Start inside the loop region, at its end when playing in reverse.
+    let mut start_at = if args.reverse { len } else { 0 };
     if let Some((start, end)) = args.loop_secs {
         let region = LoopRegion {
             start: to_frames(start),
             end: to_frames(end),
+        };
+        start_at = if args.reverse {
+            region.end
+        } else {
+            region.start
         };
         cmds.push(Command::SetLoop(Some(region)));
     }
     cmds.extend(args.mute.iter().map(|&t| Command::SetMute(t, true)));
     cmds.extend(args.solo.iter().map(|&t| Command::SetSolo(t, true)));
     if args.reverse {
-        cmds.push(Command::Seek(len));
+        cmds.push(Command::Seek(start_at));
         cmds.push(Command::SetDirection(Direction::Reverse));
+    } else if args.loop_secs.is_some() {
+        cmds.push(Command::Seek(start_at));
     }
     cmds.push(Command::Play);
 
@@ -132,6 +141,8 @@ fn run(args: &Args) -> Result<(), String> {
         }
         thread::sleep(Duration::from_millis(200));
     }
+    // Let the stretcher tail and the last device buffer play out.
+    thread::sleep(Duration::from_millis(300));
     println!();
     Ok(())
 }
