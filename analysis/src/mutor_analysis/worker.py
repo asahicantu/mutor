@@ -2,9 +2,12 @@ import sys
 from functools import partial
 
 from mutor_analysis.protocol import Emitter, read_requests, redirect_stdout_to_stderr
+from mutor_analysis.steps import tags, tuning
 
 STEPS = {
     "ping": lambda params, progress: {"pong": True},
+    "tags": tags.run,
+    "tuning": tuning.run,
 }
 
 

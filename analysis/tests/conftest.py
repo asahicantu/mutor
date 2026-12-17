@@ -101,3 +101,8 @@ def not_audio(tmp_path):
 @pytest.fixture
 def tagged_song(tmp_path):
     return make_tagged_flac(tmp_path / "tagged.flac")
+
+
+@pytest.fixture
+def chord_progression_a446(tmp_path):
+    return make_chord_progression(tmp_path / "chords_a446.wav", a4_hz=446.0)
