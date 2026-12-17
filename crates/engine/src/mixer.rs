@@ -8,18 +8,21 @@ use crate::command::TrackId;
 /// Largest gain a track can be set to.
 const MAX_GAIN: f32 = 2.0;
 
-/// Per-track mixing state. `effective_gain` is recomputed by `begin_block`.
+/// Per-track mixing state. `begin_block` moves `current_gain` to the previous
+/// `target_gain` and recomputes `target_gain`; frames ramp between the two.
 struct TrackState {
     gain: f32,
     muted: bool,
     soloed: bool,
-    effective_gain: f32,
+    current_gain: f32,
+    target_gain: f32,
 }
 
 /// Mixes a fixed set of tracks. All storage is allocated in `new`.
 pub struct Mixer {
     tracks: Vec<Arc<AudioBuffer>>,
     states: Vec<TrackState>,
+    block_frames: usize,
 }
 
 impl Mixer {
@@ -30,13 +33,22 @@ impl Mixer {
                 gain: 1.0,
                 muted: false,
                 soloed: false,
-                effective_gain: 1.0,
+                current_gain: 1.0,
+                target_gain: 1.0,
             })
             .collect();
-        Self { tracks, states }
+        Self {
+            tracks,
+            states,
+            block_frames: 0,
+        }
     }
 
+    /// Ignores NaN so a bad value can never reach the mix.
     pub fn set_gain(&mut self, id: TrackId, gain: f32) {
+        if gain.is_nan() {
+            return;
+        }
         if let Some(state) = self.states.get_mut(id) {
             state.gain = gain.clamp(0.0, MAX_GAIN);
         }
@@ -54,16 +66,18 @@ impl Mixer {
         }
     }
 
-    /// Computes each track's effective gain for the next block.
-    pub fn begin_block(&mut self, _frames: usize) {
+    /// Starts a block of `frames`: each track ramps from its last target to its new one.
+    pub fn begin_block(&mut self, frames: usize) {
+        self.block_frames = frames;
         let any_solo = self.states.iter().any(|s| s.soloed);
         for state in &mut self.states {
-            state.effective_gain = effective_gain(state.gain, state.muted, state.soloed, any_solo);
+            state.current_gain = state.target_gain;
+            state.target_gain = effective_gain(state.gain, state.muted, state.soloed, any_solo);
         }
     }
 
     /// Mixed stereo sample at `source_frame`. Past a track's end it contributes silence.
-    pub fn frame(&self, _index_in_block: usize, source_frame: u64) -> (f32, f32) {
+    pub fn frame(&self, index_in_block: usize, source_frame: u64) -> (f32, f32) {
         let Ok(index) = usize::try_from(source_frame) else {
             return (0.0, 0.0);
         };
@@ -71,12 +85,15 @@ impl Mixer {
             .iter()
             .zip(&self.states)
             .fold((0.0, 0.0), |(l, r), (track, state)| {
+                let gain = ramp(
+                    state.current_gain,
+                    state.target_gain,
+                    index_in_block,
+                    self.block_frames,
+                );
                 let left = track.left.get(index).copied().unwrap_or(0.0);
                 let right = track.right.get(index).copied().unwrap_or(0.0);
-                (
-                    l + left * state.effective_gain,
-                    r + right * state.effective_gain,
-                )
+                (l + left * gain, r + right * gain)
             })
     }
 
@@ -84,6 +101,14 @@ impl Mixer {
     pub fn length(&self) -> u64 {
         self.tracks.iter().map(|t| t.frames()).max().unwrap_or(0)
     }
+}
+
+/// Linear ramp from `current` to `target`, reaching `target` on the block's last frame.
+fn ramp(current: f32, target: f32, index_in_block: usize, frames: usize) -> f32 {
+    if frames == 0 {
+        return target;
+    }
+    current + (target - current) * (index_in_block + 1) as f32 / frames as f32
 }
 
 /// Gain a track contributes: mute wins over solo, and solo silences unsoloed tracks.
@@ -187,6 +212,50 @@ mod tests {
         mixer.set_gain(99, 0.0);
         mixer.set_mute(99, true);
         mixer.set_solo(99, true);
+        mixer.begin_block(64);
+        mixer.begin_block(64);
+        assert_close(mixer.frame(0, 0), (0.3, 0.3));
+    }
+
+    /// Left-channel gain of a track whose samples are all 1.0.
+    fn gain_at(mixer: &Mixer, index: usize) -> f32 {
+        mixer.frame(index, 0).0
+    }
+
+    fn assert_near(actual: f32, expected: f32) {
+        assert!((actual - expected).abs() < 1e-5, "{actual} != {expected}");
+    }
+
+    #[test]
+    fn gain_change_ramps_over_one_block() {
+        let mut mixer = Mixer::new(vec![track(1.0, 1000)]);
+        mixer.begin_block(100);
+        mixer.set_gain(0, 0.0);
+        mixer.begin_block(100);
+        assert_near(gain_at(&mixer, 0), 0.99);
+        assert_near(gain_at(&mixer, 49), 0.5);
+        assert_near(gain_at(&mixer, 99), 0.0);
+
+        mixer.begin_block(100);
+        for index in 0..100 {
+            assert_near(gain_at(&mixer, index), 0.0);
+        }
+    }
+
+    #[test]
+    fn mute_ramps_too() {
+        let mut mixer = Mixer::new(vec![track(1.0, 1000)]);
+        mixer.begin_block(100);
+        mixer.set_mute(0, true);
+        mixer.begin_block(100);
+        assert_near(gain_at(&mixer, 49), 0.5);
+        assert_near(gain_at(&mixer, 99), 0.0);
+    }
+
+    #[test]
+    fn nan_gain_is_ignored() {
+        let mut mixer = two_tracks();
+        mixer.set_gain(0, f32::NAN);
         mixer.begin_block(64);
         mixer.begin_block(64);
         assert_close(mixer.frame(0, 0), (0.3, 0.3));
