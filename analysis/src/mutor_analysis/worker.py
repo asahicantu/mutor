@@ -1,10 +1,18 @@
 import sys
+import time
 from functools import partial
 
 from mutor_analysis.protocol import Emitter, read_requests, redirect_stdout_to_stderr
 from mutor_analysis.steps import beats, chords, identify, separate, tags, tuning
 
+def _sleep(params: dict, progress) -> dict:
+    """Test hook: stays busy without writing anything."""
+    time.sleep(float(params["seconds"]))
+    return {}
+
+
 STEPS = {
+    "sleep": _sleep,
     "ping": lambda params, progress: {"pong": True},
     "beats": beats.run,
     "chords": chords.run,

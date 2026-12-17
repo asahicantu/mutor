@@ -94,6 +94,11 @@ def test_exception_in_step_is_error_and_loop_continues(monkeypatch):
     assert result == {"id": "2", "type": "result", "data": {"pong": True}}
 
 
+def test_sleep_returns_empty_result():
+    events = run_worker(b'{"id":"1","task":"sleep","params":{"seconds":0.1}}\n')
+    assert events == [{"id": "1", "type": "result", "data": {}}]
+
+
 def test_worker_subprocess_round_trip():
     events = run_worker(b'{"id":"1","task":"ping","params":{}}\n')
     assert events == [{"id": "1", "type": "result", "data": {"pong": True}}]

@@ -210,6 +210,18 @@ mod tests {
         found
     }
 
+    fn python_in(pids: &[u32]) -> bool {
+        pids.iter().any(|p| {
+            let out = Command::new("tasklist")
+                .args(["/FI", &format!("PID eq {p}"), "/NH"])
+                .output()
+                .unwrap();
+            String::from_utf8_lossy(&out.stdout)
+                .to_lowercase()
+                .contains("python")
+        })
+    }
+
     fn alive(pid: u32) -> bool {
         let out = Command::new("tasklist")
             .args(["/FI", &format!("PID eq {pid}"), "/NH"])
@@ -274,31 +286,18 @@ mod tests {
 
     #[test]
     fn drop_kills_busy_worker() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("long.wav");
-        let spec = hound::WavSpec {
-            channels: 2,
-            sample_rate: 44100,
-            bits_per_sample: 16,
-            sample_format: hound::SampleFormat::Int,
-        };
-        let mut wr = hound::WavWriter::create(&path, spec).unwrap();
-        for i in 0..44100 * 60 {
-            let v = ((i as f32 * 0.06).sin() * 8000.0) as i16;
-            wr.write_sample(v).unwrap();
-            wr.write_sample(v).unwrap();
-        }
-        wr.finalize().unwrap();
         let mut w = worker();
-        let out = dir.path().join("stems");
-        w.send_raw(
-            &json!({"id": "x", "task": "separate",
-                "params": {"path": path.to_str().unwrap(), "out_dir": out.to_str().unwrap()}})
-            .to_string(),
-        );
-        std::thread::sleep(std::time::Duration::from_secs(2));
-        let tree = descendants(w.pid());
-        assert!(tree.len() >= 2, "expected uv plus python, got {tree:?}");
+        // Sleeping writes nothing, so python cannot die from a broken pipe.
+        w.send_raw(r#"{"id":"x","task":"sleep","params":{"seconds":120}}"#);
+        let mut tree = vec![];
+        for _ in 0..30 {
+            tree = descendants(w.pid());
+            if tree.len() >= 2 && python_in(&tree) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_secs(1));
+        }
+        assert!(python_in(&tree), "no python under worker: {tree:?}");
         drop(w);
         std::thread::sleep(std::time::Duration::from_secs(3));
         let survivors: Vec<_> = tree.into_iter().filter(|p| alive(*p)).collect();
