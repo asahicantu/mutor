@@ -3,11 +3,11 @@ A musical creation and practice app
 
 ## Commands
 
-Requires Rust (MSVC toolchain), LLVM (`task setup`, requires scoop) and [Task](https://taskfile.dev). Python is managed by uv. Run `task --list` to see all tasks.
+Requires Rust (MSVC toolchain), LLVM and FFmpeg (`task setup`, requires scoop) and [Task](https://taskfile.dev). Python is managed by uv. Run `task --list` to see all tasks.
 
 | Command | What it does |
 | --- | --- |
-| `task setup` | Install build prerequisites (LLVM/libclang, Chromaprint) with scoop |
+| `task setup` | Install build prerequisites (LLVM/libclang, Chromaprint, FFmpeg) with scoop |
 | `task test` | Run all tests |
 | `task test:device` | Run tests that need an audio device |
 | `task lint` | Run clippy with warnings as errors |
@@ -18,5 +18,6 @@ Requires Rust (MSVC toolchain), LLVM (`task setup`, requires scoop) and [Task](h
 | `task analysis:test` | Run the Python analysis tests (`uv run pytest -q`) |
 | `task analysis:test:network` | Run the network tests (`uv run pytest -m network -q`); needs `MUTOR_ACOUSTID_KEY` set, otherwise they skip |
 | `task analysis:worker` | Run the analysis worker: newline-delimited JSON requests on stdin, progress/result/error events on stdout (`uv run mutor-worker`) |
+| `task analysis:run -- <file> <out_dir>` | Analyze a song end to end (tags, identify, tuning, beats, stems, chords) into `<out_dir>/analysis.json` and `<out_dir>/stems/`, e.g. `task analysis:run -- "C:\Music\song.mp3" "C:\Music\mutor-test"` |
 | `task analysis:lint` | Lint and format-check the Python analysis code (`ruff check` and `ruff format --check`) |
 | `task engine:play -- <file>... [--speed X] [--loop START END] [--reverse] [--mute N] [--solo N]` | Play audio files through the engine, e.g. `task engine:play -- "C:\Music\song.mp3" --speed 0.75 --loop 30 45`. A `--loop` session runs until Ctrl+C |

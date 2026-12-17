@@ -5,10 +5,11 @@ env:
 
 tasks:
   setup:
-    desc: Install build prerequisites (LLVM/libclang, Chromaprint) with scoop
+    desc: Install build prerequisites (LLVM/libclang, Chromaprint, FFmpeg) with scoop
     cmds:
       - scoop install llvm
       - scoop install chromaprint
+      - scoop install ffmpeg
 
   test:
     desc: Run all tests
@@ -72,6 +73,11 @@ tasks:
     dir: analysis
     cmds:
       - uv run mutor-worker
+
+  analysis:run:
+    desc: "Analyze a song end to end: task analysis:run -- <file> <out_dir>"
+    cmds:
+      - uv run --project analysis mutor-analyze {{.CLI_ARGS}}
 
   analysis:lint:
     desc: Lint and format-check the Python analysis code

@@ -19,6 +19,7 @@ dependencies = [
 
 [project.scripts]
 mutor-worker = "mutor_analysis.worker:main"
+mutor-analyze = "mutor_analysis.cli:main"
 
 [dependency-groups]
 dev = [
