@@ -2060,6 +2060,7 @@ version = "0.1.0"
 dependencies = [
  "dirs",
  "hound",
+ "mutor-engine",
  "serde",
  "serde_json",
  "sha2",

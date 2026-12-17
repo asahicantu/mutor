@@ -25,4 +25,5 @@ Requires Rust (MSVC toolchain), LLVM and FFmpeg (`task setup`, requires scoop) a
 | `task run` | Launch the mutor app (`npm run tauri dev`); installs npm dependencies first when they are missing or out of date |
 | `task app:check` | Lint the app: `cargo clippy -p mutor-app` and `svelte-check` |
 | `task app:test` | Run the app's Rust tests (`cargo test -p mutor-app`) |
+| `task app:test:device` | Run the app's audio device tests: player thread on the default output (`cargo test -p mutor-app -- --ignored device`) |
 | `task app:test:slow` | Run the app's slow tests: full analysis pipeline on the worker (`cargo test -p mutor-app -- --ignored`) |

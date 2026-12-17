@@ -116,6 +116,11 @@ tasks:
     cmds:
       - cargo test -p mutor-app
 
+  app:test:device:
+    desc: Run the app's audio device tests (needs an output device)
+    cmds:
+      - cargo test -p mutor-app -- --ignored device
+
   app:test:slow:
     desc: Run the app's slow tests (full analysis pipeline, needs the worker and models)
     cmds:

@@ -1,5 +1,6 @@
 mod job;
 mod library;
+mod player;
 mod worker;
 
 #[tauri::command]

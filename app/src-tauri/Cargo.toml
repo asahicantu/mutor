@@ -12,6 +12,7 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+mutor-engine = { path = "../../crates/engine" }
 dirs = "7.0.0"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
