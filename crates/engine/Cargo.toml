@@ -9,6 +9,8 @@ thiserror = "2"
 symphonia = { version = "0.6", features = ["mp3", "aac", "isomp4"] }
 rubato = "5"
 signalsmith-stretch = "0.1"
+cpal = "0.18"
+rtrb = "0.4"
 
 [dev-dependencies]
 hound = "3.5"

@@ -78,6 +78,10 @@ impl Renderer {
             return;
         }
         let m = ((out.len() / 2) as f32 * self.speed).round() as usize;
+        if m == 0 {
+            out.fill(0.0);
+            return;
+        }
         let input = &mut self.input_scratch[..2 * m];
         Self::fill(
             &mut self.transport,

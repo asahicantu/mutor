@@ -130,3 +130,13 @@ fn stretched_output_is_finite() {
         assert!(p.is_finite() && p <= 1.0, "{p}");
     }
 }
+
+#[test]
+fn tiny_block_at_slow_speed_is_silent_and_safe() {
+    let mut r = renderer(vec![track(vec![1.0; 1000])]);
+    r.apply(Command::SetSpeed(0.25));
+    r.apply(Command::Play);
+    let mut out = [1.0f32; 2];
+    r.render(&mut out);
+    assert_eq!(out, [0.0, 0.0]);
+}
