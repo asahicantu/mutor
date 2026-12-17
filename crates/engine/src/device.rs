@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-use cpal::{OutputCallbackInfo, SampleFormat, SupportedBufferSize};
+use cpal::{OutputCallbackInfo, SampleFormat};
 use rtrb::{Producer, RingBuffer};
 
 use crate::buffer::AudioBuffer;
@@ -12,8 +12,7 @@ use crate::command::{Command, PlayState};
 use crate::renderer::Renderer;
 
 const QUEUE_LEN: usize = 256;
-const DEFAULT_MAX_BLOCK: usize = 4096;
-/// Caps the scratch size when a device reports an enormous maximum buffer.
+/// Scratch size: larger than any device callback, so each one renders in a single chunk.
 const MAX_BLOCK_CAP: usize = 16_384;
 
 #[derive(thiserror::Error, Debug)]
@@ -58,6 +57,16 @@ fn u8_to_state(v: u8) -> PlayState {
     }
 }
 
+fn check_rates(tracks: &[Arc<AudioBuffer>], rate: u32) -> Result<(), EngineError> {
+    match tracks.iter().position(|t| t.sample_rate != rate) {
+        Some(i) => Err(EngineError::Device(format!(
+            "track {i} sample rate {} != device rate {rate}",
+            tracks[i].sample_rate
+        ))),
+        None => Ok(()),
+    }
+}
+
 /// Plays tracks on the default output device; controlled through a lock-free queue.
 pub struct Engine {
     _stream: cpal::Stream,
@@ -85,10 +94,8 @@ impl Engine {
                 "output has fewer than 2 channels".into(),
             ));
         }
-        let max_block = match supported.buffer_size() {
-            SupportedBufferSize::Range { max, .. } => (*max as usize).clamp(1, MAX_BLOCK_CAP),
-            SupportedBufferSize::Unknown => DEFAULT_MAX_BLOCK,
-        };
+        check_rates(&tracks, sample_rate)?;
+        let max_block = MAX_BLOCK_CAP;
 
         let mut renderer = Renderer::new(tracks, sample_rate, max_block);
         let (producer, mut consumer) = RingBuffer::<Command>::new(QUEUE_LEN);
@@ -168,6 +175,20 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
+
+    #[test]
+    fn check_rates_rejects_mismatch() {
+        let track = |sample_rate| {
+            Arc::new(AudioBuffer {
+                sample_rate,
+                left: vec![],
+                right: vec![],
+            })
+        };
+        assert!(check_rates(&[track(48000), track(48000)], 48000).is_ok());
+        let err = check_rates(&[track(48000), track(44100)], 48000).unwrap_err();
+        assert!(err.to_string().contains("track 1"), "{err}");
+    }
 
     #[test]
     #[ignore = "needs an audio device"]
