@@ -25,10 +25,18 @@ pub fn is_complete(a: &Value) -> bool {
         .all(|s| a.get(s).is_some_and(|v| v.get("error").is_none()))
 }
 
-// A skipped chords step reruns, because separate may succeed next time.
-fn is_done(a: &Value, step: &str) -> bool {
-    a.get(step)
-        .is_some_and(|v| v.get("error").is_none() && v.get("skipped").is_none())
+// Done unless errored. Two skips are retried when their cause may be gone:
+// chords once stems exist, identify once an AcoustID key is set.
+fn is_done(a: &Value, step: &str, key_set: bool) -> bool {
+    let Some(v) = a.get(step) else { return false };
+    if v.get("error").is_some() {
+        return false;
+    }
+    match (step, v.get("skipped").and_then(Value::as_str)) {
+        ("chords", Some(_)) => a.get("stems").is_none(),
+        ("identify", Some("no AcoustID key")) => !key_set,
+        _ => true,
+    }
 }
 
 pub fn run_analysis(
@@ -42,16 +50,20 @@ pub fn run_analysis(
     let mut a = read_json(&out).unwrap_or_else(
         || json!({"schemaVersion": 1, "source": {"path": source.to_string_lossy(), "sha256": sha}}),
     );
+    a["source"] = json!({"path": source.to_string_lossy(), "sha256": sha});
+    let key_set = std::env::var("MUTOR_ACOUSTID_KEY").is_ok_and(|k| !k.is_empty());
     if a.get("timings_s").is_none() {
         a["timings_s"] = json!({});
     }
     for step in STEPS {
-        if is_done(&a, step) {
+        if is_done(&a, step, key_set) {
             continue;
         }
         let started = Instant::now();
         let params = match step {
-            "separate" => json!({"path": source, "out_dir": dir.join("stems")}),
+            "separate" => {
+                json!({"path": source.to_string_lossy(), "out_dir": dir.join("stems").to_string_lossy()})
+            }
             "chords" => match a.get("stems").and_then(Value::as_object) {
                 Some(stems) => {
                     let abs = |n: &str| stems.get(n).and_then(Value::as_str).map(|r| dir.join(r));
@@ -68,7 +80,7 @@ pub fn run_analysis(
                 }
                 None => Value::Null,
             },
-            _ => json!({"path": source}),
+            _ => json!({"path": source.to_string_lossy()}),
         };
         let result = if params.is_null() {
             // separate failed or lacks a stem the chord model needs
@@ -103,7 +115,9 @@ pub fn run_analysis(
             Err(e) => a[step] = json!({"error": e}),
         }
         a["timings_s"][step] = json!((started.elapsed().as_secs_f64() * 10.0).round() / 10.0);
-        let _ = write_json_atomic(&out, &a);
+        if let Err(e) = write_json_atomic(&out, &a) {
+            eprintln!("cannot write {}: {e}", out.display());
+        }
         emit(JobEvent::Updated(a.clone()));
     }
     a
@@ -140,6 +154,26 @@ mod tests {
             w.write_sample(s).unwrap();
         }
         w.finalize().unwrap();
+    }
+
+    #[test]
+    fn is_done_rules() {
+        let skip = |k: &str, v: Value| json!({k: v});
+        assert!(!is_done(
+            &skip("tags", json!({"error": "x"})),
+            "tags",
+            false
+        ));
+        assert!(!is_done(&json!({}), "tags", false));
+        let id = skip("identify", json!({"skipped": "no AcoustID key"}));
+        assert!(is_done(&id, "identify", false));
+        assert!(!is_done(&id, "identify", true));
+        let nomatch = skip("identify", json!({"skipped": "no match"}));
+        assert!(is_done(&nomatch, "identify", true));
+        let mut c = skip("chords", json!({"skipped": "no stems"}));
+        assert!(is_done(&c, "chords", false));
+        c["stems"] = json!({"bass": "stems/bass.wav"});
+        assert!(!is_done(&c, "chords", false));
     }
 
     fn progress_count(w: &mut Worker, src: &Path, dir: &Path) -> (usize, Value) {
@@ -185,7 +219,13 @@ mod tests {
         let mut w = Worker::spawn(&analysis_dir()).unwrap();
         let (n, _) = progress_count(&mut w, &src, &dir);
         assert!(n > 0);
-        let (n, _) = progress_count(&mut w, &src, &dir);
+        let mut n = 0;
+        run_analysis(&mut w, &src, "sha", &dir, &mut |e| {
+            // identify legitimately retries when MUTOR_ACOUSTID_KEY is set
+            if matches!(&e, JobEvent::Progress { step, .. } if step != "identify") {
+                n += 1;
+            }
+        });
         assert_eq!(n, 0, "finished steps must be skipped");
         // resumes_from_missing_step
         let mut a = read_json(&dir.join("analysis.json")).unwrap();
