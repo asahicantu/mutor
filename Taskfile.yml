@@ -90,8 +90,11 @@ tasks:
   app:setup:
     desc: Install the app's npm dependencies
     dir: app
-    status:
-      - test -d node_modules
+    sources:
+      - package.json
+      - package-lock.json
+    generates:
+      - node_modules/.package-lock.json
     cmds:
       - npm install
 

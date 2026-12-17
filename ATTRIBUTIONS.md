@@ -25,6 +25,10 @@ Each dependency: name — license — url.
 - numpy — BSD-3-Clause — https://github.com/numpy/numpy
 - mutagen — GPL-2.0-or-later — https://github.com/quodlibet/mutagen
 - FFmpeg — LGPL-2.1-or-later / GPL-2.0-or-later (scoop build is GPL) — https://ffmpeg.org
+- serde — MIT OR Apache-2.0 — https://github.com/serde-rs/serde
+- serde_json — MIT OR Apache-2.0 — https://github.com/serde-rs/json
+- sha2 — MIT OR Apache-2.0 — https://github.com/RustCrypto/hashes
+- dirs — MIT OR Apache-2.0 — https://codeberg.org/dirs/dirs-rs
 - tauri — MIT OR Apache-2.0 — https://github.com/tauri-apps/tauri
 - tauri-plugin-dialog — MIT OR Apache-2.0 — https://github.com/tauri-apps/plugins-workspace
 - @tauri-apps/api, @tauri-apps/plugin-dialog, @tauri-apps/cli — MIT OR Apache-2.0 — https://github.com/tauri-apps/tauri

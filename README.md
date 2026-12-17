@@ -21,7 +21,7 @@ Requires Rust (MSVC toolchain), LLVM and FFmpeg (`task setup`, requires scoop) a
 | `task analysis:run -- <file> <out_dir>` | Analyze a song end to end (tags, identify, tuning, beats, stems, chords) into `<out_dir>/analysis.json` and `<out_dir>/stems/`, e.g. `task analysis:run -- "C:\Music\song.mp3" "C:\Music\mutor-test"` |
 | `task analysis:lint` | Lint and format-check the Python analysis code (`ruff check` and `ruff format --check`) |
 | `task engine:play -- <file>... [--speed X] [--loop START END] [--reverse] [--mute N] [--solo N]` | Play audio files through the engine, e.g. `task engine:play -- "C:\Music\song.mp3" --speed 0.75 --loop 30 45`. A `--loop` session runs until Ctrl+C |
-| `task app:setup` | Install the app's npm dependencies (`npm install`); skipped when `app/node_modules` exists (use `--force` to reinstall) |
-| `task run` | Launch the mutor app (`npm run tauri dev`); installs npm dependencies first if missing |
+| `task app:setup` | Install the app's npm dependencies (`npm install`); re-runs only when `app/package.json` or `app/package-lock.json` change |
+| `task run` | Launch the mutor app (`npm run tauri dev`); installs npm dependencies first when they are missing or out of date |
 | `task app:check` | Lint the app: `cargo clippy -p mutor-app` and `svelte-check` |
 | `task app:test` | Run the app's Rust tests (`cargo test -p mutor-app`) |

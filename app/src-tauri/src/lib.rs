@@ -1,3 +1,5 @@
+mod library;
+
 #[tauri::command]
 fn ping() -> &'static str {
     "pong"
