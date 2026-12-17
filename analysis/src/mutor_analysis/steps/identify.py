@@ -34,16 +34,23 @@ def run(params: dict, progress) -> dict:
         rec = musicbrainzngs.get_recording_by_id(
             mbid, includes=["artists", "releases", "tags"]
         )["recording"]
+        years = [
+            int(r["date"][:4])
+            for r in rec.get("release-list", [])
+            if r.get("date", "")[:4].isdigit()
+        ]
+        tags = sorted(rec.get("tag-list", []), key=lambda t: -int(t.get("count", 0)))
+        return {
+            "mbid": mbid,
+            "artist": rec["artist-credit"][0]["artist"]["name"],
+            "title": rec["title"],
+            "year": min(years) if years else None,
+            "genres": [t["name"] for t in tags],
+            "score": score,
+        }
     except (acoustid.AcoustidError, musicbrainzngs.MusicBrainzError, OSError) as e:
         return {"skipped": f"lookup failed: {e}"}
+    except (KeyError, IndexError, ValueError, TypeError) as e:
+        return {"skipped": f"malformed response: {e!r}"}
     finally:
         socket.setdefaulttimeout(old_timeout)
-    years = [int(r["date"][:4]) for r in rec.get("release-list", []) if r.get("date")]
-    return {
-        "mbid": mbid,
-        "artist": rec["artist-credit"][0]["artist"]["name"],
-        "title": rec["title"],
-        "year": min(years) if years else None,
-        "genres": [t["name"] for t in rec.get("tag-list", [])],
-        "score": score,
-    }
