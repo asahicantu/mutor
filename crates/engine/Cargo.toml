@@ -6,6 +6,7 @@ license = "Apache-2.0"
 
 [dependencies]
 thiserror = "2"
+symphonia = { version = "0.6", features = ["mp3", "aac", "isomp4"] }
 
 [dev-dependencies]
 hound = "3.5"
