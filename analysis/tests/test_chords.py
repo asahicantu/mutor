@@ -32,3 +32,32 @@ def test_silence_is_no_chord(tmp_path, silence_3s):
 def test_labels_normalized(tmp_path, chord_progression):
     out = chords.run(_stems(tmp_path, chord_progression), lambda *a: None)["chords"]
     assert out and all(":" not in c["label"] for c in out)
+
+
+def _long(tmp_path, chord_progression, reps=9):
+    data, sr = sf.read(str(chord_progression), dtype="float32")
+    p = tmp_path / "long.wav"
+    sf.write(str(p), np.tile(data, reps), sr)
+    return _stems(tmp_path, p)
+
+
+def test_chunked_matches_single(tmp_path, chord_progression, monkeypatch):
+    params = _long(tmp_path, chord_progression)
+    chunked = chords.run(params, lambda *a: None)["chords"]
+    monkeypatch.setattr(chords, "CHUNK_S", 10_000)
+    single = chords.run(params, lambda *a: None)["chords"]
+    total = 72
+
+    def inner(cs):
+        return [c for c in cs if 2 < c["start"] < total - 2]
+
+    a, b = inner(chunked), inner(single)
+    assert [c["label"] for c in a] == [c["label"] for c in b]
+    assert all(abs(x["start"] - y["start"]) <= 0.2 for x, y in zip(a, b, strict=True))
+
+
+def test_progress_per_chunk(tmp_path, chord_progression):
+    seen = []
+    chords.run(_long(tmp_path, chord_progression), lambda f, m="": seen.append(f))
+    assert len(seen) >= 3
+    assert seen == sorted(seen) and seen[-1] == 1.0
