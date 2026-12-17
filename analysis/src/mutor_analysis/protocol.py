@@ -1,4 +1,5 @@
 import json
+import os
 import sys
 from collections.abc import Iterator
 from typing import TextIO
@@ -34,12 +35,14 @@ def read_requests(inp: TextIO) -> Iterator[dict]:
             if not isinstance(request, dict):
                 raise TypeError("request must be a JSON object")
         except (ValueError, TypeError) as e:
-            yield {"id": None, "task": None, "error": f"parse error: {e}"}
+            yield {"id": None, "task": None, "_parse_error": f"parse error: {e}"}
         else:
             yield request
 
 
 def redirect_stdout_to_stderr() -> TextIO:
-    real_stdout = sys.stdout
+    # fd-level: native code and child processes writing to fd 1 also go to stderr.
+    fd = os.dup(1)
+    os.dup2(2, 1)
     sys.stdout = sys.stderr
-    return real_stdout
+    return os.fdopen(fd, "w", encoding="utf-8", newline="\n")

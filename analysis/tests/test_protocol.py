@@ -4,10 +4,31 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 from mutor_analysis import worker
 from mutor_analysis.protocol import Emitter
 
 ANALYSIS = Path(__file__).resolve().parents[1]
+
+
+@pytest.fixture(autouse=True)
+def no_fd_redirect(monkeypatch):
+    # In-process tests patch sys.stdout; the fd-level dup2 belongs to the subprocess tests.
+    monkeypatch.setattr(worker, "redirect_stdout_to_stderr", lambda: sys.stdout)
+
+
+def run_worker(stdin: bytes, cmd=("uv", "run", "mutor-worker")):
+    proc = subprocess.run(
+        list(cmd),
+        cwd=ANALYSIS,
+        input=stdin,
+        capture_output=True,
+        check=False,
+        timeout=60,
+    )
+    assert proc.returncode == 0, proc.stderr.decode("utf-8", "replace")
+    return [json.loads(line) for line in proc.stdout.decode("utf-8").splitlines()]
 
 
 def test_emitter_writes_one_json_line_each():
@@ -74,17 +95,24 @@ def test_exception_in_step_is_error_and_loop_continues(monkeypatch):
 
 
 def test_worker_subprocess_round_trip():
-    request = '{"id":"1","task":"ping","params":{}}\n'
-    proc = subprocess.run(
-        ["uv", "run", "mutor-worker"],
-        cwd=ANALYSIS,
-        check=False,
-        input=request,
-        capture_output=True,
-        text=True,
-        timeout=60,
+    events = run_worker(b'{"id":"1","task":"ping","params":{}}\n')
+    assert events == [{"id": "1", "type": "result", "data": {"pong": True}}]
+
+
+def test_stray_output_stays_off_protocol_stdout():
+    # os.write(1) bypasses sys.stdout, so only an fd-level guard keeps it off the protocol.
+    code = (
+        "import os; from mutor_analysis import worker; "
+        "worker.STEPS['noise'] = lambda p, pr: (os.write(1, b'raw\\n'), print('printed'), {'ok': True})[2]; "
+        "worker.main()"
     )
-    assert proc.returncode == 0, proc.stderr
-    lines = proc.stdout.splitlines()
-    assert len(lines) == 1, proc.stdout
-    assert json.loads(lines[0]) == {"id": "1", "type": "result", "data": {"pong": True}}
+    events = run_worker(
+        b'{"id":"1","task":"noise","params":{}}\n',
+        cmd=("uv", "run", "python", "-c", code),
+    )
+    assert events == [{"id": "1", "type": "result", "data": {"ok": True}}]
+
+
+def test_non_ascii_request_id_round_trips_as_utf8():
+    events = run_worker('{"id":"ñ-1","task":"ping","params":{}}\n'.encode())
+    assert events == [{"id": "ñ-1", "type": "result", "data": {"pong": True}}]

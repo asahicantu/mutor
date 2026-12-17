@@ -9,11 +9,15 @@ STEPS = {
 
 
 def main() -> None:
+    # The Rust parent sends UTF-8; Windows stdin defaults to cp1252.
+    reconfigure = getattr(sys.stdin, "reconfigure", None)
+    if reconfigure:
+        reconfigure(encoding="utf-8", errors="replace")
     out = Emitter(redirect_stdout_to_stderr())
     for req in read_requests(sys.stdin):
         req_id = req.get("id")
-        if "error" in req:
-            out.error(req_id, req["error"])
+        if "_parse_error" in req:
+            out.error(req_id, req["_parse_error"])
             continue
         try:
             step = STEPS.get(req.get("task"))
