@@ -1,4 +1,5 @@
 mod library;
+mod worker;
 
 #[tauri::command]
 fn ping() -> &'static str {

@@ -37,3 +37,4 @@ Each dependency: name — license — url.
 - @sveltejs/vite-plugin-svelte — MIT — https://github.com/sveltejs/vite-plugin-svelte
 - vite — MIT — https://github.com/vitejs/vite
 - typescript — Apache-2.0 — https://github.com/microsoft/TypeScript
+- windows-sys — MIT OR Apache-2.0 — https://github.com/microsoft/windows-rs

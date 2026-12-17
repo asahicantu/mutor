@@ -2059,6 +2059,7 @@ name = "mutor-app"
 version = "0.1.0"
 dependencies = [
  "dirs",
+ "hound",
  "serde",
  "serde_json",
  "sha2",
@@ -2066,6 +2067,7 @@ dependencies = [
  "tauri-build",
  "tauri-plugin-dialog",
  "tempfile",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
