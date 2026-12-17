@@ -1,6 +1,13 @@
 //! Forward-only transport state machine. Holds no audio, performs no I/O.
 
-use crate::command::PlayState;
+use crate::command::{LoopRegion, PlayState};
+
+/// Why a loop region was rejected.
+#[derive(Debug, PartialEq, Eq)]
+pub enum LoopError {
+    /// The region is empty once clamped to the track length.
+    Empty,
+}
 
 /// Tracks play state and position (in frames) over a track of fixed length.
 #[derive(Debug)]
@@ -8,6 +15,7 @@ pub struct Transport {
     length: u64,
     position: u64,
     state: PlayState,
+    loop_region: Option<LoopRegion>,
 }
 
 impl Transport {
@@ -17,7 +25,30 @@ impl Transport {
             length,
             position: 0,
             state: PlayState::Stopped,
+            loop_region: None,
         }
+    }
+
+    /// Sets or clears (`None`) the loop. `end` is clamped to the track length;
+    /// an empty result is rejected and leaves the current loop unchanged.
+    pub fn set_loop(&mut self, region: Option<LoopRegion>) -> Result<(), LoopError> {
+        let Some(region) = region else {
+            self.loop_region = None;
+            return Ok(());
+        };
+        let end = region.end.min(self.length);
+        if region.start >= end {
+            return Err(LoopError::Empty);
+        }
+        self.loop_region = Some(LoopRegion {
+            start: region.start,
+            end,
+        });
+        Ok(())
+    }
+
+    pub fn loop_region(&self) -> Option<LoopRegion> {
+        self.loop_region
     }
 
     pub fn play(&mut self) {
@@ -31,9 +62,10 @@ impl Transport {
         }
     }
 
+    /// Stops and rewinds to the loop start, or to frame 0 without a loop.
     pub fn stop(&mut self) {
         self.state = PlayState::Stopped;
-        self.position = 0;
+        self.position = self.loop_region.map_or(0, |region| region.start);
     }
 
     /// Moves the position to `frame`, clamped to the track length.
@@ -53,6 +85,14 @@ impl Transport {
         }
         let frame = self.position;
         self.position += 1;
+        // Wrap only when the frame just read ends the loop; a seek outside it plays on.
+        if let Some(region) = self.loop_region
+            && frame >= region.start
+            && self.position == region.end
+        {
+            self.position = region.start;
+            return Some(frame);
+        }
         if self.position == self.length {
             self.stop();
         }
@@ -128,5 +168,102 @@ mod tests {
         t.stop();
         assert_eq!(t.position(), 0);
         assert_eq!(t.state(), PlayState::Stopped);
+    }
+
+    #[test]
+    fn empty_track_play_yields_nothing() {
+        let mut t = Transport::new(0);
+        t.play();
+        assert_eq!(t.next_frame(), None);
+        assert_eq!(t.state(), PlayState::Stopped);
+    }
+
+    #[test]
+    fn play_at_end_yields_nothing() {
+        let mut t = Transport::new(100);
+        t.seek(100);
+        t.play();
+        assert_eq!(t.next_frame(), None);
+        assert_eq!(t.state(), PlayState::Stopped);
+        assert_eq!(t.position(), 0);
+    }
+
+    #[test]
+    fn forward_loop_wraps() {
+        let mut t = Transport::new(100);
+        t.set_loop(Some(LoopRegion { start: 10, end: 20 })).unwrap();
+        t.seek(18);
+        t.play();
+        assert_eq!(t.next_frame(), Some(18));
+        assert_eq!(t.next_frame(), Some(19));
+        assert_eq!(t.next_frame(), Some(10));
+        assert_eq!(t.next_frame(), Some(11));
+    }
+
+    #[test]
+    fn seek_outside_loop_plays_until_end() {
+        let mut t = Transport::new(100);
+        t.set_loop(Some(LoopRegion { start: 10, end: 20 })).unwrap();
+        t.seek(30);
+        t.play();
+        for frame in 30..100 {
+            assert_eq!(t.next_frame(), Some(frame));
+        }
+        assert_eq!(t.next_frame(), None);
+    }
+
+    #[test]
+    fn set_loop_clamps_and_rejects_empty() {
+        let mut t = Transport::new(100);
+        assert_eq!(
+            t.set_loop(Some(LoopRegion {
+                start: 90,
+                end: 500
+            })),
+            Ok(())
+        );
+        assert_eq!(
+            t.loop_region(),
+            Some(LoopRegion {
+                start: 90,
+                end: 100
+            })
+        );
+        assert_eq!(
+            t.set_loop(Some(LoopRegion {
+                start: 100,
+                end: 500
+            })),
+            Err(LoopError::Empty)
+        );
+        assert_eq!(
+            t.set_loop(Some(LoopRegion { start: 5, end: 5 })),
+            Err(LoopError::Empty)
+        );
+        assert_eq!(
+            t.loop_region(),
+            Some(LoopRegion {
+                start: 90,
+                end: 100
+            })
+        );
+    }
+
+    #[test]
+    fn clear_loop() {
+        let mut t = Transport::new(100);
+        t.set_loop(Some(LoopRegion { start: 10, end: 20 })).unwrap();
+        assert_eq!(t.set_loop(None), Ok(()));
+        assert_eq!(t.loop_region(), None);
+    }
+
+    #[test]
+    fn stop_returns_to_loop_start() {
+        let mut t = Transport::new(100);
+        t.set_loop(Some(LoopRegion { start: 10, end: 20 })).unwrap();
+        t.seek(15);
+        t.play();
+        t.stop();
+        assert_eq!(t.position(), 10);
     }
 }
