@@ -1,11 +1,12 @@
 import json
 import subprocess
+from pathlib import Path
 
 import pytest
 import soundfile as sf
 
 from mutor_analysis import cli
-from mutor_analysis.steps import separate
+from mutor_analysis.steps import chords, separate
 
 KEYS = {
     "schemaVersion",
@@ -26,6 +27,7 @@ def test_pipeline_on_fixture(chord_progression, tmp_path):
     a = json.loads((out / "analysis.json").read_text())
     assert KEYS <= a.keys() and a["schemaVersion"] == 1
     assert len(a["stems"]) == 6
+    assert not any(Path(p).is_absolute() for p in a["stems"].values())
     assert all((out / p).exists() for p in a["stems"].values())
     assert a["chords"]["chords"]
 
@@ -40,7 +42,7 @@ def test_partial_json_before_stems(chord_progression, tmp_path, monkeypatch):
     a = json.loads((out / "analysis.json").read_text())
     assert "artist" in a["tags"] and "cents" in a["tuning"] and "beats" in a["beats"]
     assert "error" in a["separate"]
-    assert "chords" not in a or "error" not in a["chords"]
+    assert "chords" not in a
     assert "chords" not in a["timings_s"]
 
 
@@ -78,3 +80,18 @@ def test_decodes_mp3_and_m4a(chord_progression, tmp_path, ext):
     cli.decode(enc, wav)
     info = sf.info(str(wav))
     assert info.channels == 2 and abs(info.duration - 8) <= 0.1
+
+
+def test_stems_written_before_chords(chord_progression, tmp_path, monkeypatch):
+    out = tmp_path / "out"
+    seen = {}
+
+    def spy(params, progress):
+        seen.update(json.loads((out / "analysis.json").read_text()))
+        return {"chords": []}
+
+    monkeypatch.setattr(chords, "run", spy)
+    cli.main([str(chord_progression), str(out)])
+    assert len(seen["stems"]) == 6
+    assert not any(Path(p).is_absolute() for p in seen["stems"].values())
+    assert "stems" not in seen["separate"]

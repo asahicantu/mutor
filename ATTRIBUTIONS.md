@@ -24,4 +24,4 @@ Each dependency: name — license — url.
 - soundfile — BSD-3-Clause — https://github.com/bastibe/python-soundfile
 - numpy — BSD-3-Clause — https://github.com/numpy/numpy
 - mutagen — GPL-2.0-or-later — https://github.com/quodlibet/mutagen
-- FFmpeg � LGPL-2.1-or-later / GPL-2.0-or-later (scoop build is GPL) � https://ffmpeg.org
+- FFmpeg — LGPL-2.1-or-later / GPL-2.0-or-later (scoop build is GPL) — https://ffmpeg.org
