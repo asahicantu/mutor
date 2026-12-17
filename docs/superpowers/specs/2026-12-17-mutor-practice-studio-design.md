@@ -217,3 +217,23 @@ The sound check is offered on first record, when the input device or instrument 
 ## 11. Development machine status (checked 2026-12-17)
 
 Already installed: Rust 1.99 (MSVC toolchain), Visual Studio 2026 C++ build tools, WebView2, Node 24, Python 3.13, uv. Still needed, set up as part of the plan: a uv-pinned Python for the worker with CUDA PyTorch, `fpcalc` (Chromaprint), the Tauri CLI, and an AcoustID application key (free registration).
+
+## 12. Research backlog (user request, 2026-12-17)
+
+These are open optimization directions. They are on record so they get researched instead of forgotten. None of them is a v1 commitment.
+
+- **Chord recognition speed.** v1 runs madmom's CNN chord model over the accompaniment stems, split into chunks across CPU cores. Its first timing, before that split, was about 160 s for a 5-minute song, against the §8 target of under 60 s. To research:
+  - faster or GPU-based chord models;
+  - a smaller chord vocabulary when speed matters;
+  - reusing features that other steps already compute (for example the beat model's spectrogram);
+  - chord recognition with beat sync, one label per beat instead of 10 frames per second.
+- **The app detects slow analysis and offers alternatives.** `analysis.json` already records `timings_s` for each step. The app could compare those timings with the song length and the machine, and notice when a step is slow (CPU-only machine, long song). It would then offer the user choices instead of making them wait, for example:
+  - a faster, less accurate chord engine;
+  - chords only for the current loop region;
+  - running chords later in the background.
+
+  The choice and the measured timings are saved so the app learns what works on that machine.
+- **Other candidates** found while building:
+  - RoFormer separation models, for cleaner vocals than htdemucs_6s;
+  - CPU-only separation time, which is still unmeasured (packaging plan);
+  - a CPU fallback when the GPU runs out of memory on smaller cards.
