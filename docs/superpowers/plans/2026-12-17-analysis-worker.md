@@ -293,3 +293,41 @@ This is the riskiest task: the libraries have to install together on Windows. de
    - Check the bar lines: the `downbeats` in `analysis.json` should fall on the first beat of each bar. Count "1-2-3-4" along the song at a couple of timestamps and compare.
 3. Listen to stems through the engine: `task engine:play -- "<folder>\stems\guitar.wav" "<folder>\stems\vocals.wav" "<folder>\stems\drums.wav" "<folder>\stems\bass.wav" "<folder>\stems\piano.wav" "<folder>\stems\other.wav" --mute 0`. You should hear the full song without its guitar.
 4. Optional: with `MUTOR_ACOUSTID_KEY` set, `task analysis:test:network`, and check that `identify` in analysis.json names the right song.
+
+---
+
+## Outcome (2026-12-17, awaiting user validation)
+
+Built in commits `cff8302..c566fdc`: 9 tasks, 3 task fix rounds and one final-review fix wave. `task analysis:test` reports 69 passed, plus 1 network test deselected by default.
+
+Measured on the reference machine:
+- **Chords on a 5-minute song:** 159 s before the fix wave, about 34 s after it, using parallel chunks on the CPU cores.
+- **Separation of a 10-minute song:** about 36 s on the GPU.
+- **Beats:** under 2 s.
+
+### Decisions recorded
+- **Every analysis step decodes its own audio through ffmpeg** (`audio.py`, 44.1 kHz). As a result:
+  - the worker and the `mutor-analyze` CLI behave the same by construction;
+  - m4a/AAC files work;
+  - ffmpeg is a runtime requirement (`task setup`).
+- **The Python project is restricted to win32** (spec v1 is Windows-only). It has to be re-resolved before macOS/Linux builds.
+- **MusicBrainz user agent:** "mutor/0.1", with no contact. AcoustID stays skipped until the user sets `MUTOR_ACOUSTID_KEY`.
+- **Downbeats on the synthetic click track are irregular.** beat_this was trained on music, so the bar grid is judged on real songs.
+
+### Carried into plan 3 (must be addressed there)
+- **Rust owns `analysis.json`**, and `cli.py` is a dev harness.
+  - Add a contract test comparing the shape Rust writes with what `mutor-analyze` writes on the chord fixture.
+  - Before persisting `schemaVersion: 1`, decide whether a skipped step reads `"chords": {"skipped": ...}` or the key is left out, and whether to flatten `chords.chords`.
+- **Rust must drain the worker's stderr** (library noise and model-download bars go there on purpose), or the worker blocks when the pipe fills.
+- **`os.replace` is safe with Rust readers,** because `File::open` shares delete. A reader without FILE_SHARE_DELETE would make the atomic write fail.
+- **Credit the downloaded model weights** in `ATTRIBUTIONS.md`: htdemucs_6s and the beat_this checkpoint.
+- **Test-helper duplication:** the `no_fd_redirect` fixture, the `uv run mutor-worker` runner and the `ANALYSIS` constant should move into conftest.py when those files are next touched.
+
+### Accepted as is
+- The model treats about the first and last second of a song as "no chord", which is edge padding.
+- Demucs `shifts=1` makes separation slightly nondeterministic.
+- CPU-only separation time is unmeasured; it belongs to the packaging plan.
+- Missing request ids are answered with id null.
+- The year regex accepts any 4-digit run.
+
+See spec §12 for the research backlog on chord speed and adaptive analysis.
