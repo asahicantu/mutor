@@ -49,6 +49,8 @@ tasks:
       - task: test
       - task: analysis:lint
       - task: analysis:test
+      - task: app:check
+      - task: app:test
 
   analysis:setup:
     desc: Install the Python analysis environment with uv
@@ -84,3 +86,29 @@ tasks:
     dir: analysis
     cmds:
       - uv run ruff check . && uv run ruff format --check .
+
+  app:setup:
+    desc: Install the app's npm dependencies
+    dir: app
+    status:
+      - test -d node_modules
+    cmds:
+      - npm install
+
+  run:
+    desc: Launch the mutor app (Tauri dev)
+    dir: app
+    deps: [app:setup]
+    cmds:
+      - npm run tauri dev
+
+  app:check:
+    desc: Lint the app (clippy and svelte-check)
+    cmds:
+      - cargo clippy -p mutor-app --all-targets -- -D warnings
+      - npm --prefix app run check
+
+  app:test:
+    desc: Run the app's Rust tests
+    cmds:
+      - cargo test -p mutor-app

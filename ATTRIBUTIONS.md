@@ -25,3 +25,11 @@ Each dependency: name — license — url.
 - numpy — BSD-3-Clause — https://github.com/numpy/numpy
 - mutagen — GPL-2.0-or-later — https://github.com/quodlibet/mutagen
 - FFmpeg — LGPL-2.1-or-later / GPL-2.0-or-later (scoop build is GPL) — https://ffmpeg.org
+- tauri — MIT OR Apache-2.0 — https://github.com/tauri-apps/tauri
+- tauri-plugin-dialog — MIT OR Apache-2.0 — https://github.com/tauri-apps/plugins-workspace
+- @tauri-apps/api, @tauri-apps/plugin-dialog, @tauri-apps/cli — MIT OR Apache-2.0 — https://github.com/tauri-apps/tauri
+- svelte — MIT — https://github.com/sveltejs/svelte
+- svelte-check — MIT — https://github.com/sveltejs/language-tools
+- @sveltejs/vite-plugin-svelte — MIT — https://github.com/sveltejs/vite-plugin-svelte
+- vite — MIT — https://github.com/vitejs/vite
+- typescript — Apache-2.0 — https://github.com/microsoft/TypeScript

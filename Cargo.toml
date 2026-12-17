@@ -1,3 +1,10 @@
 [workspace]
 resolver = "3"
-members = ["crates/engine"]
+members = ["crates/engine", "app/src-tauri"]
+
+# Optimize the audio path in debug builds so playback in `tauri dev` does not glitch.
+[profile.dev.package.mutor-engine]
+opt-level = 3
+
+[profile.dev.package.signalsmith-stretch]
+opt-level = 3

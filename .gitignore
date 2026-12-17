@@ -33,3 +33,8 @@ analysis/.venv/
 __pycache__/
 .pytest_cache/
 .ruff_cache/
+
+# App
+app/node_modules/
+app/dist/
+app/src-tauri/gen/
