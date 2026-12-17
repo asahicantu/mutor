@@ -21,7 +21,11 @@ dependencies = [
 mutor-worker = "mutor_analysis.worker:main"
 
 [dependency-groups]
-dev = ["pytest", "ruff"]
+dev = [
+    "mutagen>=1.48.1",
+    "pytest",
+    "ruff",
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

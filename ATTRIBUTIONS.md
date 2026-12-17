@@ -23,3 +23,4 @@ Each dependency: name — license — url.
 - musicbrainzngs — BSD-2-Clause — https://github.com/alastair/python-musicbrainzngs
 - soundfile — BSD-3-Clause — https://github.com/bastibe/python-soundfile
 - numpy — BSD-3-Clause — https://github.com/numpy/numpy
+- mutagen — GPL-2.0-or-later — https://github.com/quodlibet/mutagen
