@@ -45,9 +45,7 @@ Success for v1: the guitarist can go from "I have an mp3" to "I'm looping the so
 - Reference machine (the user's): Intel i9-10885H (8 cores/16 threads), 64 GB RAM, NVIDIA Quadro RTX 4000 Max-Q (8 GB VRAM), Realtek onboard audio with laptop mic. On this machine stem separation runs on the GPU in well under a minute.
 - Input: the built-in laptop microphone is the primary v1 input. A USB audio interface must work by switching a setting.
 - Listening while recording: headphones are required to hear yourself through the app. Without headphones, input monitoring is off and the player hears their instrument from the room (see §7.2).
-- License: mutor is and will always be open source (Apache-2.0), never sold. Therefore:
-  - code libraries linked into the app must be Apache-compatible (MIT, Apache, BSD, MPL, LGPL only as a separate executable). No GPL code linked in, so the app stays Apache-2.0;
-  - model weights and web services restricted to non-commercial use are allowed (e.g. madmom chord models, AcoustID), with attribution listed in an `ATTRIBUTIONS.md`.
+- License: mutor is and will always be open source and free, never sold. Any open-source or free-to-use dependency is allowed, including GPL/LGPL code and non-commercial model weights or services (e.g. madmom chord models, AcoustID, the ASIO SDK under GPLv3). Pick the most capable option, not the most permissive one. Every third-party license is credited in `ATTRIBUTIONS.md`. mutor's own source stays Apache-2.0; once a GPL library is linked in, the distributed app as a whole is GPLv3.
 - Code: modular, readable, no duplicated logic. Each part has one owner (see §5).
 
 ## 4. Approaches considered
