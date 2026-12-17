@@ -31,10 +31,22 @@ impl Transport {
         }
     }
 
+    /// Sets the playback direction; a switch on a loop edge is moved to the far edge so playback stays in the loop.
     pub fn set_direction(&mut self, direction: Direction) {
+        if direction != self.direction
+            && let Some(region) = self.loop_region
+        {
+            // Without this, the next read would fall outside the loop, past the edge the wrap just set.
+            if direction == Direction::Forward && self.position == region.end {
+                self.position = region.start;
+            } else if direction == Direction::Reverse && self.position == region.start {
+                self.position = region.end;
+            }
+        }
         self.direction = direction;
     }
 
+    /// Returns the current playback direction.
     pub fn direction(&self) -> Direction {
         self.direction
     }
@@ -143,6 +155,22 @@ impl Transport {
     pub fn state(&self) -> PlayState {
         self.state
     }
+}
+
+/// Length of the anti-click fade at each loop edge, in milliseconds.
+pub const LOOP_FADE_MS: u32 = 5;
+
+/// Gain in `0.0..=1.0` for `frame`, ramping up after the loop start and down before its end.
+/// Frames outside the region, or a zero fade, get 1.0.
+pub fn loop_edge_gain(frame: u64, region: LoopRegion, fade_frames: u64) -> f32 {
+    let len = region.end.saturating_sub(region.start);
+    let fade = fade_frames.min(len / 2);
+    if fade == 0 || frame < region.start || frame >= region.end {
+        return 1.0;
+    }
+    let rise = (frame - region.start) as f32 / fade as f32;
+    let fall = (region.end - frame) as f32 / fade as f32;
+    rise.min(fall).min(1.0)
 }
 
 #[cfg(test)]
@@ -356,5 +384,92 @@ mod tests {
         assert_eq!(t.next_frame(), Some(0));
         assert_eq!(t.next_frame(), None);
         assert_eq!(t.state(), PlayState::Stopped);
+    }
+
+    #[test]
+    fn reverse_from_zero_yields_nothing() {
+        let mut t = Transport::new(100);
+        t.seek(0);
+        t.set_direction(Direction::Reverse);
+        t.play();
+        assert_eq!(t.next_frame(), None);
+        assert_eq!(t.state(), PlayState::Stopped);
+        assert_eq!(t.position(), 0);
+    }
+
+    #[test]
+    fn reverse_loop_starting_at_zero_wraps() {
+        let mut t = Transport::new(100);
+        t.set_loop(Some(LoopRegion { start: 0, end: 10 })).unwrap();
+        t.seek(1);
+        t.set_direction(Direction::Reverse);
+        t.play();
+        assert_eq!(t.next_frame(), Some(0));
+        assert_eq!(t.next_frame(), Some(9));
+    }
+
+    #[test]
+    fn switch_to_forward_after_reverse_wrap_stays_in_loop() {
+        let mut t = Transport::new(100);
+        t.set_loop(Some(LoopRegion { start: 10, end: 20 })).unwrap();
+        t.seek(11);
+        t.set_direction(Direction::Reverse);
+        t.play();
+        assert_eq!(t.next_frame(), Some(10));
+        t.set_direction(Direction::Forward);
+        assert_eq!(t.next_frame(), Some(10));
+    }
+
+    #[test]
+    fn switch_to_reverse_after_forward_wrap_stays_in_loop() {
+        let mut t = Transport::new(100);
+        t.set_loop(Some(LoopRegion { start: 10, end: 20 })).unwrap();
+        t.seek(19);
+        t.play();
+        assert_eq!(t.next_frame(), Some(19));
+        t.set_direction(Direction::Reverse);
+        assert_eq!(t.next_frame(), Some(19));
+    }
+
+    #[test]
+    fn loop_edge_gain_fades_at_edges() {
+        let region = LoopRegion {
+            start: 100,
+            end: 200,
+        };
+        assert_eq!(loop_edge_gain(100, region, 10), 0.0);
+        assert_eq!(loop_edge_gain(105, region, 10), 0.5);
+        assert_eq!(loop_edge_gain(110, region, 10), 1.0);
+        assert_eq!(loop_edge_gain(195, region, 10), 0.5);
+        assert_eq!(loop_edge_gain(150, region, 10), 1.0);
+    }
+
+    #[test]
+    fn loop_edge_gain_short_region() {
+        let region = LoopRegion {
+            start: 100,
+            end: 110,
+        };
+        assert_eq!(loop_edge_gain(105, region, 10), 1.0);
+        assert_eq!(loop_edge_gain(100, region, 10), 0.0);
+    }
+
+    #[test]
+    fn loop_edge_gain_outside_is_one() {
+        let region = LoopRegion {
+            start: 100,
+            end: 200,
+        };
+        assert_eq!(loop_edge_gain(50, region, 10), 1.0);
+        assert_eq!(loop_edge_gain(200, region, 10), 1.0);
+    }
+
+    #[test]
+    fn loop_edge_gain_zero_fade_is_one() {
+        let region = LoopRegion {
+            start: 100,
+            end: 200,
+        };
+        assert_eq!(loop_edge_gain(100, region, 0), 1.0);
     }
 }
