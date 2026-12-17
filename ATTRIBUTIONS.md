@@ -12,3 +12,14 @@ Each dependency: name — license — url.
 - signalsmith-linear (bundled by Signalsmith Stretch) — MIT — https://github.com/Signalsmith-Audio/linear
 - cpal — Apache-2.0 — https://github.com/RustAudio/cpal
 - rtrb — MIT OR Apache-2.0 — https://github.com/mgeier/rtrb
+- PyTorch (torch, torchaudio) — BSD-3-Clause — https://github.com/pytorch/pytorch
+- demucs — MIT — https://github.com/adefossez/demucs
+- beat_this — MIT — https://github.com/CPJKU/beat_this
+- madmom — BSD code, models CC BY-NC-SA 4.0 — https://github.com/CPJKU/madmom
+- librosa — ISC — https://github.com/librosa/librosa
+- tinytag — MIT — https://github.com/tinytag/tinytag
+- pyacoustid — MIT — https://github.com/beetbox/pyacoustid
+- Chromaprint (fpcalc) — LGPL-2.1 — https://github.com/acoustid/chromaprint
+- musicbrainzngs — BSD-2-Clause — https://github.com/alastair/python-musicbrainzngs
+- soundfile — BSD-3-Clause — https://github.com/bastibe/python-soundfile
+- numpy — BSD-3-Clause — https://github.com/numpy/numpy

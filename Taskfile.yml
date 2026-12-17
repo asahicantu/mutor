@@ -5,9 +5,10 @@ env:
 
 tasks:
   setup:
-    desc: Install build prerequisites (LLVM/libclang) with scoop
+    desc: Install build prerequisites (LLVM/libclang, Chromaprint) with scoop
     cmds:
       - scoop install llvm
+      - scoop install chromaprint
 
   test:
     desc: Run all tests
@@ -45,3 +46,23 @@ tasks:
       - task: fmt:check
       - task: lint
       - task: test
+      - task: analysis:lint
+      - task: analysis:test
+
+  analysis:setup:
+    desc: Install the Python analysis environment with uv
+    dir: analysis
+    cmds:
+      - uv sync
+
+  analysis:test:
+    desc: Run the Python analysis tests
+    dir: analysis
+    cmds:
+      - uv run pytest -q
+
+  analysis:lint:
+    desc: Lint and format-check the Python analysis code
+    dir: analysis
+    cmds:
+      - uv run ruff check . && uv run ruff format --check .

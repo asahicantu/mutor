@@ -27,3 +27,9 @@ replay_pid*
 .kotlin/
 
 /target
+
+# Python
+analysis/.venv/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
