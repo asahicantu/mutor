@@ -484,3 +484,26 @@ On a real mp3 and m4a, with headphones or speakers:
 3. `--loop 30 35` repeats with no click at the wrap.
 4. `--reverse` plays backwards.
 5. Two files with `--mute 0` play only the second.
+
+---
+
+## Outcome (closed 2026-12-17, approved by the user)
+
+Built in commits `9bfe6da..b8e79c7`: 15 tasks plus one final-review fix wave. 62 tests, plus the device test.
+
+### Carried into later plans (must be addressed there)
+
+Plan 3 (app + studio UI):
+- Loop-entry fade only after a real wrap. Add a `wrapped` flag to Transport. Currently a loop set while playing outside it clicks once on entry.
+- Declick pause, stop and seek: ramp to 0 over 5 ms, apply the command, ramp back up.
+- Don't reset the stretcher on every speed change. Reset only when leaving 1.0×, and pre-roll with `Stretch::seek` on seek/direction. Otherwise every speed change gives about 0.1 s of silence and a dragged slider stutters.
+- Make internals `pub(crate)`. Only `Renderer`, `Engine`, `decode_file` and the shared types stay public.
+- The playhead lags the audible output by the stretcher and device latency. Compensate in the chord lane.
+- Engine doesn't follow default-device changes (for example, headphones plugged in).
+
+Plan 4 (recording + monitoring):
+- Mixer ramps last one block. Exclusive-mode blocks of 64–128 frames need a fixed ramp of about 5 ms carried across blocks.
+- Mono output devices are rejected. Fold down to mono instead.
+- WASAPI runs the error callback on the audio thread (`to_string` plus Mutex, once, when the stream dies).
+
+Accepted as is: output is hard-clipped to ±1 (a limiter can come later); `ATTRIBUTIONS.md` lists direct dependencies only; truncated files play what was decoded.
