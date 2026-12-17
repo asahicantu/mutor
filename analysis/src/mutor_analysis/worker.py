@@ -2,12 +2,13 @@ import sys
 from functools import partial
 
 from mutor_analysis.protocol import Emitter, read_requests, redirect_stdout_to_stderr
-from mutor_analysis.steps import beats, identify, tags, tuning
+from mutor_analysis.steps import beats, identify, separate, tags, tuning
 
 STEPS = {
     "ping": lambda params, progress: {"pong": True},
     "beats": beats.run,
     "identify": identify.run,
+    "separate": separate.run,
     "tags": tags.run,
     "tuning": tuning.run,
 }
