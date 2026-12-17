@@ -80,8 +80,16 @@ mod tests {
         }
         st.reset();
         let silence = vec![0.0; 512 * 2];
-        let skip = (st.inner.input_latency() + st.inner.output_latency()) * 2;
-        st.process(&silence, &mut out);
-        assert!(out[skip.min(out.len())..].iter().all(|s| s.abs() < 1e-6));
+        let mut fresh = Stretcher::new(SR);
+        let mut expected = vec![0.0; 512 * 2];
+        // Compare against a fresh stretcher: any surviving noise tail shows up as a difference.
+        let latency = st.inner.input_latency() + st.inner.output_latency();
+        for _ in 0..(latency / 512 + 3) {
+            st.process(&silence, &mut out);
+            fresh.process(&silence, &mut expected);
+            assert!(!out.is_empty());
+            assert!(out.iter().zip(&expected).all(|(a, b)| (a - b).abs() < 1e-6));
+            assert!(out.iter().all(|s| s.abs() < 1e-6));
+        }
     }
 }
