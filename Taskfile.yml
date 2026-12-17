@@ -1,6 +1,14 @@
 version: '3'
 
+env:
+  LIBCLANG_PATH: '{{.LIBCLANG_PATH | default (joinPath .USERPROFILE "scoop" "apps" "llvm" "current" "bin")}}'
+
 tasks:
+  setup:
+    desc: Install build prerequisites (LLVM/libclang) with scoop
+    cmds:
+      - scoop install llvm
+
   test:
     desc: Run all tests
     cmds:

@@ -5,6 +5,7 @@ mod command;
 mod decode;
 mod mixer;
 mod renderer;
+mod stretch;
 mod transport;
 
 pub use buffer::AudioBuffer;
@@ -12,4 +13,5 @@ pub use command::{Command, Direction, LoopRegion, MAX_SPEED, MIN_SPEED, PlayStat
 pub use decode::{DecodeError, decode_file};
 pub use mixer::Mixer;
 pub use renderer::Renderer;
+pub use stretch::Stretcher;
 pub use transport::{LOOP_FADE_MS, LoopError, Transport, loop_edge_gain};
