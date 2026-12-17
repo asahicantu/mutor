@@ -19,6 +19,11 @@ tasks:
     cmds:
       - cargo test -p mutor-engine -- --ignored
 
+  engine:play:
+    desc: Play audio files through the engine
+    cmds:
+      - cargo run --release -p mutor-engine --example play -- {{.CLI_ARGS}}
+
   lint:
     desc: Run clippy with warnings as errors
     cmds:

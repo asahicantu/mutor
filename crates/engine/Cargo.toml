@@ -15,3 +15,7 @@ rtrb = "0.4"
 [dev-dependencies]
 hound = "3.5"
 tempfile = "3"
+
+[[example]]
+name = "play"
+test = true
