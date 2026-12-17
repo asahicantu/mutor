@@ -83,6 +83,9 @@ def main(argv: list[str] | None = None) -> int:
     sep = step("separate", separate, {"path": str(src), "out_dir": str(out / "stems")})
     if "stems" in sep:
         step("chords", chords, {"stems": sep["stems"]})
+    else:
+        result["chords"] = {"skipped": "no stems"}
+        write_json(result_path, result)
     return 0
 
 

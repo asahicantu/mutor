@@ -115,3 +115,8 @@ tasks:
     desc: Run the app's Rust tests
     cmds:
       - cargo test -p mutor-app
+
+  app:test:slow:
+    desc: Run the app's slow tests (full analysis pipeline, needs the worker and models)
+    cmds:
+      - cargo test -p mutor-app -- --ignored

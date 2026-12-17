@@ -1,3 +1,4 @@
+mod job;
 mod library;
 mod worker;
 

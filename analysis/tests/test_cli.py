@@ -44,7 +44,7 @@ def test_partial_json_before_stems(chord_progression, tmp_path, monkeypatch):
     a = json.loads((out / "analysis.json").read_text())
     assert "artist" in a["tags"] and "cents" in a["tuning"] and "beats" in a["beats"]
     assert "error" in a["separate"]
-    assert "chords" not in a
+    assert a["chords"] == {"skipped": "no stems"}
     assert "chords" not in a["timings_s"]
 
 
