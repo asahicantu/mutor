@@ -6,7 +6,7 @@ license = "Apache-2.0"
 
 [dependencies]
 thiserror = "2"
-symphonia = { version = "0.6", features = ["mp3", "aac", "isomp4"] }
+symphonia = { version = "0.6", features = ["mp3", "aac", "isomp4", "alac"] }
 rubato = "5"
 signalsmith-stretch = "0.1"
 cpal = "0.18"
