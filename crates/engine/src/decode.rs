@@ -1,4 +1,6 @@
 use crate::AudioBuffer;
+use rubato::audioadapter_buffers::direct::SequentialSliceOfVecs;
+use rubato::{Fft, FixedSync, Resampler};
 use std::fs::File;
 use std::path::Path;
 use symphonia::core::errors::Error;
@@ -47,11 +49,14 @@ pub fn decode_file(path: &Path, target_rate: u32) -> Result<AudioBuffer, DecodeE
         left: Vec::new(),
         right: Vec::new(),
     };
+    let mut source_rate = target_rate;
     let mut planes: Vec<Vec<f32>> = Vec::new();
     loop {
         let packet = match format.next_packet() {
             Ok(Some(p)) => p,
             Ok(None) => break,
+            // Truncated stream: keep the audio decoded so far.
+            Err(Error::IoError(_)) if !out.left.is_empty() => break,
             Err(e) => return Err(DecodeError::Corrupt(e.to_string())),
         };
         if packet.track_id != track_id {
@@ -63,11 +68,7 @@ pub fn decode_file(path: &Path, target_rate: u32) -> Result<AudioBuffer, DecodeE
             Err(Error::DecodeError(_) | Error::IoError(_)) => continue,
             Err(e) => return Err(DecodeError::Corrupt(e.to_string())),
         };
-        if decoded.spec().rate() != target_rate {
-            return Err(DecodeError::Unsupported(
-                "resampling not implemented".into(),
-            ));
-        }
+        source_rate = decoded.spec().rate();
         decoded.copy_to_vecs_planar(&mut planes);
         let Some(first) = planes.first() else {
             continue;
@@ -75,5 +76,47 @@ pub fn decode_file(path: &Path, target_rate: u32) -> Result<AudioBuffer, DecodeE
         out.left.extend_from_slice(first);
         out.right.extend_from_slice(planes.get(1).unwrap_or(first));
     }
+    if out.left.is_empty() {
+        return Err(DecodeError::Corrupt("no audio decoded".into()));
+    }
+    if source_rate != target_rate {
+        resample(&mut out, source_rate)?;
+    }
     Ok(out)
+}
+
+/// Resamples both channels of `buf` in place from `source_rate` to `buf.sample_rate`.
+fn resample(buf: &mut AudioBuffer, source_rate: u32) -> Result<(), DecodeError> {
+    let corrupt = |e: &dyn std::fmt::Display| DecodeError::Corrupt(format!("resample: {e}"));
+    let frames = buf.left.len();
+    let mut resampler = Fft::<f32>::new(
+        source_rate as usize,
+        buf.sample_rate as usize,
+        1024,
+        2,
+        FixedSync::Input,
+    )
+    .map_err(|e| corrupt(&e))?;
+    let input = [
+        std::mem::take(&mut buf.left),
+        std::mem::take(&mut buf.right),
+    ];
+    let capacity = resampler.process_all_needed_output_len(frames);
+    let mut output = [vec![0.0_f32; capacity], vec![0.0_f32; capacity]];
+    let (_, produced) = resampler
+        .process_all_into_buffer(
+            &SequentialSliceOfVecs::new(&input[..], 2, frames).map_err(|e| corrupt(&e))?,
+            &mut SequentialSliceOfVecs::new_mut(&mut output[..], 2, capacity)
+                .map_err(|e| corrupt(&e))?,
+            frames,
+            None,
+        )
+        .map_err(|e| corrupt(&e))?;
+    // Trim to the exact scaled length so duration is preserved.
+    let wanted = (frames as f64 * buf.sample_rate as f64 / source_rate as f64).round() as usize;
+    let [mut left, mut right] = output;
+    left.truncate(produced.min(wanted));
+    right.truncate(produced.min(wanted));
+    (buf.left, buf.right) = (left, right);
+    Ok(())
 }

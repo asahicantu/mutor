@@ -6,3 +6,4 @@ Each dependency: name — license — url.
 - hound — Apache-2.0 — https://github.com/ruuda/hound
 - tempfile — MIT OR Apache-2.0 — https://github.com/Stebalien/tempfile
 - symphonia — MPL-2.0 — https://github.com/pdeljanov/Symphonia
+- rubato — MIT — https://github.com/HEnquist/rubato
