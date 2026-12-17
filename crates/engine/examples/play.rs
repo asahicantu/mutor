@@ -8,7 +8,7 @@ use std::process;
 use std::str::FromStr;
 use std::sync::Arc;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use mutor_engine::{
     Command, Direction, Engine, LoopRegion, PlayState, decode_file, default_output_sample_rate,
@@ -112,15 +112,22 @@ fn run(args: &Args) -> Result<(), String> {
     }
 
     let len_s = len as f64 / rate as f64;
+    let played_at = Instant::now();
     let mut was_playing = false;
     loop {
+        if let Some(err) = engine.last_error() {
+            println!();
+            return Err(format!("audio stream error: {err}"));
+        }
         let state = engine.state();
         was_playing |= state == PlayState::Playing;
         let pos_s = engine.position() as f64 / rate as f64;
         print!("\r{pos_s:.1}s / {len_s:.1}s");
         io::stdout().flush().ok();
-        // The first poll can still report Stopped right after Play is sent.
-        if was_playing && state == PlayState::Stopped {
+        // Short files can end between polls, so also stop after 1 s.
+        if state == PlayState::Stopped
+            && (was_playing || played_at.elapsed() >= Duration::from_secs(1))
+        {
             break;
         }
         thread::sleep(Duration::from_millis(200));
