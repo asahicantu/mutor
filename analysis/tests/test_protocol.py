@@ -25,7 +25,7 @@ def run_worker(stdin: bytes, cmd=("uv", "run", "mutor-worker")):
         input=stdin,
         capture_output=True,
         check=False,
-        timeout=60,
+        timeout=300,
     )
     assert proc.returncode == 0, proc.stderr.decode("utf-8", "replace")
     return [json.loads(line) for line in proc.stdout.decode("utf-8").splitlines()]
@@ -116,3 +116,52 @@ def test_stray_output_stays_off_protocol_stdout():
 def test_non_ascii_request_id_round_trips_as_utf8():
     events = run_worker('{"id":"ñ-1","task":"ping","params":{}}\n'.encode())
     assert events == [{"id": "ñ-1", "type": "result", "data": {"pong": True}}]
+
+
+def test_worker_handles_m4a(chord_progression, tmp_path, monkeypatch):
+    m4a = tmp_path / "c.m4a"
+    subprocess.run(
+        ["ffmpeg", "-nostdin", "-v", "error", "-i", str(chord_progression), str(m4a)],
+        check=True,
+    )
+    requests = [
+        {"id": "1", "task": "tuning", "params": {"path": str(m4a)}},
+        {
+            "id": "2",
+            "task": "separate",
+            "params": {"path": str(m4a), "out_dir": str(tmp_path / "stems")},
+        },
+    ]
+    out = io.StringIO()
+    monkeypatch.setattr(
+        sys, "stdin", io.StringIO("".join(json.dumps(r) + "\n" for r in requests))
+    )
+    monkeypatch.setattr(sys, "stdout", out)
+    worker.main()
+    events = [json.loads(line) for line in out.getvalue().splitlines()]
+    finals = [e for e in events if e["type"] != "progress"]
+    assert [e["type"] for e in finals] == ["result", "result"]
+
+
+def test_chords_children_stay_off_protocol_stdout(chord_progression, tmp_path):
+    # pool children inherit fd 1, so they must inherit the redirect too (3 chunks -> pool)
+    code = (
+        "import sys, json, numpy as np, soundfile as sf; "
+        "from mutor_analysis import worker; from mutor_analysis.steps import chords; "
+        f"x, sr = sf.read({str(chord_progression)!r}, dtype='float32'); "
+        "x = np.tile(x, 5); "
+        f"stems = {{n: {str(tmp_path)!r} + '/' + n + '.wav' for n in ('bass', 'guitar', 'piano', 'other')}}; "
+        "[sf.write(p, x, sr) for p in stems.values()]; "
+        "chords.CHUNK_S = 15; "
+        "worker.main()"
+    )
+    req = {"id": "1", "task": "chords", "params": {}}
+    stems = {
+        n: str(tmp_path / f"{n}.wav") for n in ("bass", "guitar", "piano", "other")
+    }
+    req["params"]["stems"] = stems
+    events = run_worker(
+        (json.dumps(req) + "\n").encode(), cmd=("uv", "run", "python", "-c", code)
+    )
+    assert all(e["type"] in ("progress", "result") for e in events)
+    assert events[-1]["type"] == "result"

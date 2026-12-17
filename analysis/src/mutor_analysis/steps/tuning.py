@@ -7,7 +7,7 @@ SR = 22050
 
 
 def run(params: dict, progress) -> dict:
-    y, _ = load_mono(params["path"], sr=SR)
+    y = load_mono(params["path"], sr=SR)
     # librosa's estimate is noise on silence, so report 0 instead.
     if np.max(np.abs(y)) < 1e-4:
         return {"cents": 0.0}

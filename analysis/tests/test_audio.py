@@ -1,3 +1,5 @@
+import subprocess
+
 import numpy as np
 import pytest
 import soundfile as sf
@@ -6,16 +8,14 @@ from mutor_analysis.audio import load_mono, load_stereo
 
 
 def test_load_mono_resamples(chord_progression):
-    y, sr = load_mono(str(chord_progression), sr=22050)
-    assert sr == 22050
+    y = load_mono(str(chord_progression), sr=22050)
     assert y.dtype == np.float32
     assert y.ndim == 1
     assert abs(len(y) - 8 * 22050) <= 2
 
 
 def test_load_stereo_duplicates_mono(chord_progression):
-    x, sr = load_stereo(str(chord_progression))
-    assert sr == 44100
+    x = load_stereo(str(chord_progression))
     assert x.shape == (2, 8 * 44100)
     assert x.dtype == np.float32
     assert np.array_equal(x[0], x[1])
@@ -67,3 +67,12 @@ def test_tagged_song_fixture(tagged_song):
     assert tags["title"] == ["Test Song"]
     assert tags["date"] == ["1999"]
     assert tags["genre"] == ["Rock"]
+
+
+def test_missing_ffmpeg_message(chord_progression, monkeypatch):
+    def gone(*a, **kw):
+        raise FileNotFoundError("ffmpeg")
+
+    monkeypatch.setattr(subprocess, "run", gone)
+    with pytest.raises(RuntimeError, match=r"ffmpeg not found \(run task setup\)"):
+        load_mono(str(chord_progression))

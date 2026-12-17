@@ -2,10 +2,12 @@ import json
 import subprocess
 from pathlib import Path
 
+import numpy as np
 import pytest
 import soundfile as sf
 
 from mutor_analysis import cli
+from mutor_analysis.audio import load_mono, load_stereo
 from mutor_analysis.steps import chords, separate
 
 KEYS = {
@@ -76,10 +78,8 @@ def test_decodes_mp3_and_m4a(chord_progression, tmp_path, ext):
         ["ffmpeg", "-nostdin", "-v", "error", "-i", str(chord_progression), str(enc)],
         check=True,
     )
-    wav = tmp_path / "mix.wav"
-    cli.decode(enc, wav)
-    info = sf.info(str(wav))
-    assert info.channels == 2 and abs(info.duration - 8) <= 0.1
+    assert load_stereo(str(enc)).shape[0] == 2
+    assert abs(load_mono(str(enc)).size / 44100 - 8) <= 0.1
 
 
 def test_stems_written_before_chords(chord_progression, tmp_path, monkeypatch):
@@ -95,3 +95,9 @@ def test_stems_written_before_chords(chord_progression, tmp_path, monkeypatch):
     assert len(seen["stems"]) == 6
     assert not any(Path(p).is_absolute() for p in seen["stems"].values())
     assert "stems" not in seen["separate"]
+
+
+def test_zero_frame_input_exit_1(tmp_path):
+    empty = tmp_path / "empty.wav"
+    sf.write(str(empty), np.zeros((0, 1), dtype=np.float32), 44100)
+    assert cli.main([str(empty), str(tmp_path / "out")]) == 1

@@ -1,13 +1,12 @@
 from pathlib import Path
 
-import librosa
 import numpy as np
 import soundfile as sf
 import torch
 from demucs.apply import apply_model
 from demucs.pretrained import get_model
 
-from mutor_analysis.audio import load_stereo
+from mutor_analysis.audio import SR, load_stereo
 
 _model = None
 
@@ -15,13 +14,12 @@ _model = None
 def run(params: dict, progress) -> dict:
     global _model
     progress(0.0, "Separating stems")
-    wav, sr = load_stereo(params["path"])
+    wav = load_stereo(params["path"])
     device = "cuda" if torch.cuda.is_available() else "cpu"
     if _model is None:
         _model = get_model("htdemucs_6s").eval()
     model = _model.to(device)
-    if sr != model.samplerate:
-        wav = librosa.resample(wav, orig_sr=sr, target_sr=model.samplerate)
+    assert model.samplerate == SR
     n = wav.shape[1]
 
     # Short clips get smaller segments so progress still ticks; songs use the model's own.
