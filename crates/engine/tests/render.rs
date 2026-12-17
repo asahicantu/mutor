@@ -90,3 +90,43 @@ fn speed_is_stored_clamped() {
     r.apply(Command::SetSpeed(0.0));
     assert_eq!(r.speed(), 0.25);
 }
+
+#[test]
+fn speed_half_consumes_half_frames() {
+    let mut r = renderer(vec![track(vec![0.0; 10_000])]);
+    r.apply(Command::SetSpeed(0.5));
+    r.apply(Command::Play);
+    let mut out = [0.0; BLOCK * 2];
+    for _ in 0..10 {
+        r.render(&mut out);
+    }
+    assert!(r.position().abs_diff(2560) <= 1, "{}", r.position());
+}
+
+#[test]
+fn speed_is_clamped_when_rendering() {
+    for (req, expect) in [(4.0, 768u64), (0.0, 128)] {
+        let mut r = renderer(vec![track(vec![0.0; 10_000])]);
+        r.apply(Command::SetSpeed(req));
+        r.apply(Command::Play);
+        let mut out = [0.0; BLOCK * 2];
+        r.render(&mut out);
+        assert!(r.position().abs_diff(expect) <= 1, "{}", r.position());
+    }
+}
+
+#[test]
+fn stretched_output_is_finite() {
+    let sine: Vec<f32> = (0..96_000)
+        .map(|i| 0.5 * (i as f32 * 440.0 * std::f32::consts::TAU / 48_000.0).sin())
+        .collect();
+    let mut r = renderer(vec![track(sine)]);
+    r.apply(Command::SetSpeed(0.75));
+    r.apply(Command::Play);
+    let mut out = [0.0; BLOCK * 2];
+    for _ in 0..50 {
+        r.render(&mut out);
+        let p = out.iter().fold(0f32, |a, s| a.max(s.abs()));
+        assert!(p.is_finite() && p <= 1.0, "{p}");
+    }
+}
