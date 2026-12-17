@@ -61,6 +61,12 @@ tasks:
     cmds:
       - uv run pytest -q
 
+  analysis:test:network:
+    desc: Run the network tests (needs MUTOR_ACOUSTID_KEY in the environment; skipped without it)
+    dir: analysis
+    cmds:
+      - uv run pytest -m network -q
+
   analysis:worker:
     desc: Run the analysis worker (NDJSON requests on stdin, events on stdout)
     dir: analysis
