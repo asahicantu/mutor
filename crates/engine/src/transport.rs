@@ -1,6 +1,6 @@
-//! Forward-only transport state machine. Holds no audio, performs no I/O.
+//! Forward and reverse transport state machine. Holds no audio, performs no I/O.
 
-use crate::command::{LoopRegion, PlayState};
+use crate::command::{Direction, LoopRegion, PlayState};
 
 /// Why a loop region was rejected.
 #[derive(Debug, PartialEq, Eq)]
@@ -15,18 +15,28 @@ pub struct Transport {
     length: u64,
     position: u64,
     state: PlayState,
+    direction: Direction,
     loop_region: Option<LoopRegion>,
 }
 
 impl Transport {
-    /// Creates a stopped transport at frame 0 for a track of `length` frames.
+    /// Creates a stopped, forward transport at frame 0 for a track of `length` frames.
     pub fn new(length: u64) -> Self {
         Self {
             length,
             position: 0,
             state: PlayState::Stopped,
+            direction: Direction::Forward,
             loop_region: None,
         }
+    }
+
+    pub fn set_direction(&mut self, direction: Direction) {
+        self.direction = direction;
+    }
+
+    pub fn direction(&self) -> Direction {
+        self.direction
     }
 
     /// Sets or clears (`None`) the loop. `end` is clamped to the track length;
@@ -78,6 +88,13 @@ impl Transport {
         if self.state != PlayState::Playing {
             return None;
         }
+        match self.direction {
+            Direction::Forward => self.next_forward(),
+            Direction::Reverse => self.next_reverse(),
+        }
+    }
+
+    fn next_forward(&mut self) -> Option<u64> {
         // Guards against an empty track, where no frame can be read.
         if self.position >= self.length {
             self.stop();
@@ -95,6 +112,26 @@ impl Transport {
         }
         if self.position == self.length {
             self.stop();
+        }
+        Some(frame)
+    }
+
+    fn next_reverse(&mut self) -> Option<u64> {
+        if self.position == 0 {
+            self.stop();
+            return None;
+        }
+        self.position -= 1;
+        let frame = self.position;
+        // Reading the loop start jumps back to the loop end, so playback runs down through the loop.
+        if let Some(region) = self.loop_region
+            && frame == region.start
+        {
+            self.position = region.end;
+            return Some(frame);
+        }
+        if frame == 0 {
+            self.state = PlayState::Stopped;
         }
         Some(frame)
     }
@@ -265,5 +302,59 @@ mod tests {
         t.play();
         t.stop();
         assert_eq!(t.position(), 10);
+    }
+
+    #[test]
+    fn forward_loop_ending_at_length_wraps() {
+        let mut t = Transport::new(100);
+        t.set_loop(Some(LoopRegion {
+            start: 90,
+            end: 100,
+        }))
+        .unwrap();
+        t.seek(98);
+        t.play();
+        assert_eq!(t.next_frame(), Some(98));
+        assert_eq!(t.next_frame(), Some(99));
+        assert_eq!(t.next_frame(), Some(90));
+    }
+
+    #[test]
+    fn direction_defaults_forward() {
+        assert_eq!(Transport::new(100).direction(), Direction::Forward);
+    }
+
+    #[test]
+    fn reverse_reads_backwards() {
+        let mut t = Transport::new(100);
+        t.seek(5);
+        t.set_direction(Direction::Reverse);
+        t.play();
+        assert_eq!(t.next_frame(), Some(4));
+        assert_eq!(t.next_frame(), Some(3));
+        assert_eq!(t.next_frame(), Some(2));
+    }
+
+    #[test]
+    fn reverse_loop_wraps() {
+        let mut t = Transport::new(100);
+        t.set_loop(Some(LoopRegion { start: 10, end: 20 })).unwrap();
+        t.seek(11);
+        t.set_direction(Direction::Reverse);
+        t.play();
+        assert_eq!(t.next_frame(), Some(10));
+        assert_eq!(t.next_frame(), Some(19));
+        assert_eq!(t.next_frame(), Some(18));
+    }
+
+    #[test]
+    fn reverse_at_zero_stops() {
+        let mut t = Transport::new(100);
+        t.seek(1);
+        t.set_direction(Direction::Reverse);
+        t.play();
+        assert_eq!(t.next_frame(), Some(0));
+        assert_eq!(t.next_frame(), None);
+        assert_eq!(t.state(), PlayState::Stopped);
     }
 }
