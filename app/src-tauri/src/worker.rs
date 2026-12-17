@@ -16,7 +16,7 @@ pub fn analysis_dir() -> PathBuf {
 pub struct Worker {
     child: Child,
     stdin: ChildStdin,
-    lines: std::io::Lines<BufReader<ChildStdout>>,
+    stdout: BufReader<ChildStdout>,
     next_id: u64,
     /// Closing the job kills the whole uv + python tree, even mid-task.
     #[cfg(windows)]
@@ -53,6 +53,15 @@ impl Job {
     }
 }
 
+// SAFETY: job handles are usable from any thread.
+#[cfg(windows)]
+unsafe impl Send for Job {}
+
+const _: fn() = {
+    fn assert_send<T: Send>() {}
+    assert_send::<Worker>
+};
+
 #[cfg(windows)]
 impl Drop for Job {
     fn drop(&mut self) {
@@ -75,6 +84,7 @@ impl Worker {
             std::io::ErrorKind::NotFound => format!("cannot start worker: uv not found ({e})"),
             _ => format!("cannot start worker: {e}"),
         })?;
+        // accepted race: the child runs briefly before assignment (std cannot spawn suspended).
         #[cfg(windows)]
         let _job = Job::new_with(&child).inspect_err(|_| {
             let _ = child.kill();
@@ -83,14 +93,20 @@ impl Worker {
         let stdout = child.stdout.take().ok_or("no worker stdout")?;
         let stderr = child.stderr.take().ok_or("no worker stderr")?;
         std::thread::spawn(move || {
-            for line in BufReader::new(stderr).lines().map_while(Result::ok) {
-                eprintln!("[worker] {line}");
+            let mut r = BufReader::new(stderr);
+            let mut buf = Vec::new();
+            loop {
+                buf.clear();
+                match r.read_until(b'\n', &mut buf) {
+                    Ok(0) | Err(_) => break,
+                    Ok(_) => eprintln!("[worker] {}", String::from_utf8_lossy(&buf).trim_end()),
+                }
             }
         });
         Ok(Worker {
             child,
             stdin,
-            lines: BufReader::new(stdout).lines(),
+            stdout: BufReader::new(stdout),
             next_id: 0,
             #[cfg(windows)]
             _job,
@@ -99,6 +115,12 @@ impl Worker {
 
     pub fn pid(&self) -> u32 {
         self.child.id()
+    }
+
+    #[cfg(test)]
+    fn send_raw(&mut self, line: &str) {
+        writeln!(self.stdin, "{line}").unwrap();
+        self.stdin.flush().unwrap();
     }
 
     pub fn request(
@@ -114,12 +136,18 @@ impl Worker {
             .and_then(|_| self.stdin.flush())
             .map_err(|_| "worker exited".to_string())?;
         loop {
-            let line = match self.lines.next() {
-                Some(Ok(l)) => l,
-                _ => return Err("worker exited".into()),
-            };
+            let mut buf = Vec::new();
+            match self.stdout.read_until(b'\n', &mut buf) {
+                Ok(0) | Err(_) => return Err("worker exited".into()),
+                Ok(_) => {}
+            }
+            let line = String::from_utf8_lossy(&buf).trim_end().to_string();
             let ev: Value =
                 serde_json::from_str(&line).map_err(|_| format!("bad worker line: {line}"))?;
+            // An id-less error (malformed request line) is fatal.
+            if ev["id"].is_null() && ev["type"] == "error" {
+                return Err(ev["error"].as_str().unwrap_or("worker error").to_string());
+            }
             if ev["id"] != id {
                 continue;
             }
@@ -148,7 +176,6 @@ impl Drop for Worker {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
     use std::process::Command;
 
     fn worker() -> Worker {
@@ -207,7 +234,7 @@ mod tests {
     }
 
     #[test]
-    fn progress_is_forwarded() {
+    fn tags_request_succeeds() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("a.wav");
         let spec = hound::WavSpec {
@@ -223,12 +250,11 @@ mod tests {
         }
         wr.finalize().unwrap();
         let mut w = worker();
-        let mut n = 0;
         let r = w
             .request(
                 "tags",
                 json!({"path": path.to_str().unwrap()}),
-                &mut |_, _| n += 1,
+                &mut |_, _| {},
             )
             .unwrap();
         assert!(r.get("duration_s").is_some(), "{r}");
@@ -242,6 +268,39 @@ mod tests {
         assert!(tree.len() >= 2, "expected uv plus python, got {tree:?}");
         drop(w);
         std::thread::sleep(std::time::Duration::from_millis(500));
+        let survivors: Vec<_> = tree.into_iter().filter(|p| alive(*p)).collect();
+        assert!(survivors.is_empty(), "orphans: {survivors:?}");
+    }
+
+    #[test]
+    fn drop_kills_busy_worker() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("long.wav");
+        let spec = hound::WavSpec {
+            channels: 2,
+            sample_rate: 44100,
+            bits_per_sample: 16,
+            sample_format: hound::SampleFormat::Int,
+        };
+        let mut wr = hound::WavWriter::create(&path, spec).unwrap();
+        for i in 0..44100 * 60 {
+            let v = ((i as f32 * 0.06).sin() * 8000.0) as i16;
+            wr.write_sample(v).unwrap();
+            wr.write_sample(v).unwrap();
+        }
+        wr.finalize().unwrap();
+        let mut w = worker();
+        let out = dir.path().join("stems");
+        w.send_raw(
+            &json!({"id": "x", "task": "separate",
+                "params": {"path": path.to_str().unwrap(), "out_dir": out.to_str().unwrap()}})
+            .to_string(),
+        );
+        std::thread::sleep(std::time::Duration::from_secs(2));
+        let tree = descendants(w.pid());
+        assert!(tree.len() >= 2, "expected uv plus python, got {tree:?}");
+        drop(w);
+        std::thread::sleep(std::time::Duration::from_secs(3));
         let survivors: Vec<_> = tree.into_iter().filter(|p| alive(*p)).collect();
         assert!(survivors.is_empty(), "orphans: {survivors:?}");
     }
