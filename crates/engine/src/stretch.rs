@@ -43,10 +43,17 @@ mod tests {
     fn output_is_finite_and_bounded() {
         let mut st = Stretcher::new(SR);
         let mut out = vec![0.0; 683 * 2];
+        let (mut sum_sq, mut n) = (0.0f32, 0usize);
         for b in 0..50 {
             st.process(&sine_block(b * 512, 512), &mut out);
             assert!(out.iter().all(|s| s.is_finite() && s.abs() <= 1.0));
+            if b >= 20 {
+                sum_sq += out.iter().map(|s| s * s).sum::<f32>();
+                n += out.len();
+            }
         }
+        let rms = (sum_sq / n as f32).sqrt();
+        assert!(rms > 0.1, "output is silent, rms {rms}");
     }
 
     #[test]

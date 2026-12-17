@@ -124,11 +124,18 @@ fn stretched_output_is_finite() {
     r.apply(Command::SetSpeed(0.75));
     r.apply(Command::Play);
     let mut out = [0.0; BLOCK * 2];
-    for _ in 0..50 {
+    let (mut sum_sq, mut n) = (0.0f32, 0usize);
+    for i in 0..50 {
         r.render(&mut out);
         let p = out.iter().fold(0f32, |a, s| a.max(s.abs()));
         assert!(p.is_finite() && p <= 1.0, "{p}");
+        if i >= 20 {
+            sum_sq += out.iter().map(|s| s * s).sum::<f32>();
+            n += out.len();
+        }
     }
+    let rms = (sum_sq / n as f32).sqrt();
+    assert!(rms > 0.1, "output is silent, rms {rms}");
 }
 
 #[test]
