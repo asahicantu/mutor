@@ -11,6 +11,7 @@ TIMEOUT = 10
 
 
 def run(params: dict, progress) -> dict:
+    path = params["path"]
     key = os.environ.get("MUTOR_ACOUSTID_KEY")
     if not key:
         return {"skipped": "no AcoustID key"}
@@ -20,7 +21,7 @@ def run(params: dict, progress) -> dict:
     socket.setdefaulttimeout(TIMEOUT)  # musicbrainzngs has no per-call timeout
     try:
         progress(0.0, "Identifying song")
-        duration, fp = acoustid.fingerprint_file(params["path"])
+        duration, fp = acoustid.fingerprint_file(path)
         found = acoustid.lookup(key, fp, duration, meta="recordings", timeout=TIMEOUT)
         matches = [
             (r["score"], rec["id"])

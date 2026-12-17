@@ -22,6 +22,11 @@ def lookup_returning(score):
     }
 
 
+def test_missing_path_is_error(online):
+    with pytest.raises(KeyError):
+        identify.run({}, NOOP)
+
+
 def test_no_key_skips(monkeypatch):
     monkeypatch.delenv("MUTOR_ACOUSTID_KEY", raising=False)
     assert identify.run({"path": "x"}, NOOP) == {"skipped": "no AcoustID key"}
