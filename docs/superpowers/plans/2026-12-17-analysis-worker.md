@@ -290,5 +290,6 @@ This is the riskiest task: the libraries have to install together on Windows. de
 2. `task analysis:run -- "<a song you know>" "<an empty folder>"`. Open the folder:
    - `stems\` has 6 WAVs. Play `guitar.wav` and `vocals.wav`: is each one mostly that instrument?
    - In `analysis.json`, check that `tempo_bpm` matches the song, the first chords match what you'd play, and `tuning.cents` is near 0 for a standard-tuned song.
-3. Listen to stems through the engine: `task engine:play -- "<folder>\stems\guitar.wav" "<folder>\stems\drums.wav" "<folder>\stems\bass.wav" --mute 0`. You should hear the song without the guitar.
+   - Check the bar lines: the `downbeats` in `analysis.json` should fall on the first beat of each bar. Count "1-2-3-4" along the song at a couple of timestamps and compare.
+3. Listen to stems through the engine: `task engine:play -- "<folder>\stems\guitar.wav" "<folder>\stems\vocals.wav" "<folder>\stems\drums.wav" "<folder>\stems\bass.wav" "<folder>\stems\piano.wav" "<folder>\stems\other.wav" --mute 0`. You should hear the full song without its guitar.
 4. Optional: with `MUTOR_ACOUSTID_KEY` set, `task analysis:test:network`, and check that `identify` in analysis.json names the right song.
