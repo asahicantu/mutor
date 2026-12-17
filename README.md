@@ -9,6 +9,7 @@ Requires Rust (MSVC toolchain), LLVM (installed by `task setup`) and [Task](http
 | --- | --- |
 | `task setup` | Install build prerequisites (LLVM/libclang) with scoop |
 | `task test` | Run all tests |
+| `task test:device` | Run tests that need an audio device |
 | `task lint` | Run clippy with warnings as errors |
 | `task fmt` | Format all code |
 | `task fmt:check` | Check code formatting |
