@@ -268,6 +268,59 @@ fn speed_change_produces_no_silence_gap() {
     );
 }
 
+/// At 0.75x the stretcher's own output steps by a little more than the source's 0.029
+/// (measured steady state: see `slow_speed_baseline_step`); 0.06 is about 2x that, still 5x
+/// below the 0.2-0.67 steps of an undeclicked command.
+const SLOW_JUMP_BOUND: f32 = 0.06;
+
+/// Runs `command` at 0.75x on a 440 Hz sine, for 8 different phases of the sine and of the
+/// command timing, and returns each run's left channel from 2 blocks before the command.
+fn slow_runs(
+    setup: impl Fn(&mut Renderer, usize),
+    command: impl Fn(&mut Renderer, usize),
+) -> Vec<Vec<f32>> {
+    (0..8)
+        .map(|k| {
+            let mut r = renderer(vec![track(sine(96_000, 440.0))]);
+            r.apply(Command::SetSpeed(0.75));
+            r.apply(Command::Play);
+            render_left(&mut r, 20, BLOCK);
+            render_left(&mut r, 1, 14 * k + 1); // moves the command's phase
+            setup(&mut r, k);
+            let mut left = render_left(&mut r, 2, BLOCK);
+            command(&mut r, k);
+            left.extend(render_left(&mut r, 8, BLOCK));
+            left
+        })
+        .collect()
+}
+
+fn assert_all_smooth(runs: &[Vec<f32>]) {
+    for (k, left) in runs.iter().enumerate() {
+        assert!(
+            max_jump(left) < SLOW_JUMP_BOUND,
+            "phase {k}: max step {}",
+            max_jump(left)
+        );
+    }
+}
+
+#[test]
+fn slow_speed_baseline_step() {
+    let runs = slow_runs(|_, _| {}, |_, _| {});
+    for left in &runs {
+        assert!(max_jump(left) < 0.04, "{}", max_jump(left));
+    }
+}
+
+#[test]
+fn seek_at_slow_speed_is_smooth() {
+    assert_all_smooth(&slow_runs(
+        |_, _| {},
+        |r, k| r.apply(Command::Seek(40_000 + 14 * k as u64)),
+    ));
+}
+
 #[test]
 fn seek_at_slow_speed_has_no_silence_gap() {
     let mut r = renderer(vec![track(sine(96_000, 440.0))]);
@@ -276,13 +329,123 @@ fn seek_at_slow_speed_has_no_silence_gap() {
     render_left(&mut r, 20, BLOCK);
     r.apply(Command::Seek(40_000));
     let left = render_left(&mut r, 10, BLOCK);
-    // Skip 30 ms (declick down + up, and the stretcher's window filling), then require sound
-    // in every 10 ms window. Without pre-roll the output stays near-silent for over 50 ms.
+    // After the declick (5 ms down, 5 ms up) every 10 ms window carries the tone again.
     for w in left[1440..].as_chunks::<480>().0 {
         let rms = (w.iter().map(|s| s * s).sum::<f32>() / w.len() as f32).sqrt();
         assert!(rms > 0.1, "10 ms window is near-silent, rms {rms}");
     }
-    assert!(max_jump(&left) < 0.1, "{}", max_jump(&left));
+}
+
+#[test]
+fn pause_at_slow_speed_is_smooth() {
+    assert_all_smooth(&slow_runs(|_, _| {}, |r, _| r.apply(Command::Pause)));
+}
+
+#[test]
+fn play_after_pause_at_slow_speed_is_smooth() {
+    assert_all_smooth(&slow_runs(
+        |r, _| {
+            r.apply(Command::Pause);
+        },
+        |r, _| r.apply(Command::Play),
+    ));
+}
+
+#[test]
+fn direction_change_at_slow_speed_is_smooth() {
+    assert_all_smooth(&slow_runs(
+        |_, _| {},
+        |r, _| r.apply(Command::SetDirection(Direction::Reverse)),
+    ));
+}
+
+#[test]
+fn speed_to_one_is_smooth() {
+    assert_all_smooth(&slow_runs(
+        |_, _| {},
+        |r, _| r.apply(Command::SetSpeed(1.0)),
+    ));
+}
+
+#[test]
+fn speed_from_one_is_smooth() {
+    let runs: Vec<Vec<f32>> = (0..8)
+        .map(|k| {
+            let mut r = renderer(vec![track(sine(96_000, 440.0))]);
+            r.apply(Command::Play);
+            render_left(&mut r, 20, BLOCK);
+            render_left(&mut r, 1, 14 * k + 1);
+            let mut left = render_left(&mut r, 2, BLOCK);
+            r.apply(Command::SetSpeed(0.75));
+            left.extend(render_left(&mut r, 8, BLOCK));
+            left
+        })
+        .collect();
+    assert_all_smooth(&runs);
+}
+
+#[test]
+fn stop_keeps_a_queued_speed_change() {
+    let mut r = renderer(vec![track(sine(96_000, 440.0))]);
+    r.apply(Command::SetSpeed(0.75));
+    r.apply(Command::Play);
+    render_left(&mut r, 4, BLOCK);
+    r.apply(Command::SetSpeed(1.0));
+    r.apply(Command::Stop);
+    render_left(&mut r, 2, BLOCK);
+    assert_eq!(r.speed(), 1.0);
+    assert_eq!(r.position(), 0);
+}
+
+#[test]
+fn play_during_stop_fade_rewinds_and_plays() {
+    let mut r = renderer(vec![track(sine(96_000, 440.0))]);
+    r.apply(Command::Play);
+    render_left(&mut r, 2, BLOCK);
+    r.apply(Command::Stop);
+    r.apply(Command::Play);
+    let left = render_left(&mut r, 4, BLOCK);
+    assert_eq!(r.state(), mutor_engine::PlayState::Playing);
+    assert!(r.position() < 2048, "not rewound: {}", r.position());
+    assert!(left[1500..].iter().any(|s| s.abs() > 0.3), "playing again");
+    assert!(max_jump(&left) < SINE_JUMP_BOUND, "{}", max_jump(&left));
+}
+
+#[test]
+fn pause_then_seek_in_one_fade_is_smooth() {
+    let mut r = renderer(vec![track(sine(96_000, 440.0))]);
+    r.apply(Command::Play);
+    let mut left = render_left(&mut r, 2, BLOCK);
+    r.apply(Command::Pause);
+    r.apply(Command::Seek(10_007));
+    left.extend(render_left(&mut r, 2, BLOCK));
+    assert!(max_jump(&left) < SINE_JUMP_BOUND, "{}", max_jump(&left));
+    assert_eq!(r.position(), 10_007);
+    assert_eq!(r.state(), mutor_engine::PlayState::Paused);
+}
+
+#[test]
+fn seek_then_pause_in_one_fade_is_smooth() {
+    let mut r = renderer(vec![track(sine(96_000, 440.0))]);
+    r.apply(Command::Play);
+    let mut left = render_left(&mut r, 2, BLOCK);
+    r.apply(Command::Seek(10_007));
+    r.apply(Command::Pause);
+    left.extend(render_left(&mut r, 2, BLOCK));
+    assert!(max_jump(&left) < SINE_JUMP_BOUND, "{}", max_jump(&left));
+    assert_eq!(r.position(), 10_007);
+    assert_eq!(r.state(), mutor_engine::PlayState::Paused);
+}
+
+#[test]
+fn pause_twice_in_one_fade_is_smooth() {
+    let mut r = renderer(vec![track(sine(96_000, 440.0))]);
+    r.apply(Command::Play);
+    let mut left = render_left(&mut r, 2, BLOCK);
+    r.apply(Command::Pause);
+    r.apply(Command::Pause);
+    left.extend(render_left(&mut r, 2, BLOCK));
+    assert!(max_jump(&left) < SINE_JUMP_BOUND, "{}", max_jump(&left));
 }
 
 #[test]

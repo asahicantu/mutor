@@ -57,8 +57,8 @@ impl Transport {
     /// Sets or clears (`None`) the loop. `end` is clamped to the track length;
     /// an empty result is rejected and leaves the current loop unchanged.
     pub fn set_loop(&mut self, region: Option<LoopRegion>) -> Result<(), LoopError> {
-        self.wrapped = false;
         let Some(region) = region else {
+            self.wrapped = false;
             self.loop_region = None;
             return Ok(());
         };
@@ -66,6 +66,7 @@ impl Transport {
         if region.start >= end {
             return Err(LoopError::Empty);
         }
+        self.wrapped = false;
         self.loop_region = Some(LoopRegion {
             start: region.start,
             end,

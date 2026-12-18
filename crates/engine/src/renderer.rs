@@ -8,15 +8,30 @@ use crate::mixer::Mixer;
 use crate::stretch::Stretcher;
 use crate::transport::{Transport, fade_frames, loop_edge_gain};
 
-/// A transport change that waits for the declick fade-out to reach silence.
-#[derive(Clone, Copy)]
-enum Pending {
+#[derive(Clone, Copy, PartialEq)]
+enum Halt {
     Pause,
     Stop,
-    Seek(u64),
-    Direction(Direction),
+}
+
+/// Transport changes that wait for the output to fade to silence. Commands merge here
+/// (a repeated kind replaces the queued one) and all apply together at the silent point.
+#[derive(Default)]
+struct Pending {
+    halt: Option<Halt>,
+    seek: Option<u64>,
+    direction: Option<Direction>,
     /// A speed change across 1.0x, which switches between the direct path and the stretcher.
-    Speed(f32),
+    speed: Option<f32>,
+}
+
+impl Pending {
+    fn is_empty(&self) -> bool {
+        self.halt.is_none()
+            && self.seek.is_none()
+            && self.direction.is_none()
+            && self.speed.is_none()
+    }
 }
 
 /// Renders interleaved stereo blocks. All storage is allocated in `new`.
@@ -25,10 +40,11 @@ pub struct Renderer {
     mixer: Mixer,
     /// Fade length in frames (5 ms): loop edges and declick.
     fade_frames: u32,
-    /// Declick gain is `fade_pos / fade_frames`; it moves one step per frame.
+    /// Output declick gain is `fade_pos / fade_frames`; it moves one step per output frame
+    /// toward 1 (`fade_up`) or 0. It stays at 0 after a pause or stop until Play.
     fade_pos: u32,
-    fading_out: bool,
-    pending: Option<Pending>,
+    fade_up: bool,
+    pending: Pending,
     speed: f32,
     input_scratch: Vec<f32>,
     /// Interleaved pre-roll handed to the stretcher after a reposition.
@@ -41,21 +57,17 @@ impl Renderer {
     pub fn new(tracks: Vec<Arc<AudioBuffer>>, sample_rate: u32, max_block: usize) -> Self {
         let mixer = Mixer::new(tracks, sample_rate);
         let scratch_frames = (max_block as f32 * MAX_SPEED).ceil() as usize + 1;
-        let mut stretcher = Stretcher::new(sample_rate);
-        let preroll = vec![0.0; 2 * stretcher.preroll_frames()];
-        // Seek sizes an internal buffer on first use; do it here, not in the audio callback.
-        stretcher.seek(&preroll, 1.0);
-        stretcher.reset();
+        let stretcher = Stretcher::new(sample_rate);
         Self {
             transport: Transport::new(mixer.length()),
             mixer,
             fade_frames: fade_frames(sample_rate),
             fade_pos: 0,
-            fading_out: false,
-            pending: None,
+            fade_up: true,
+            pending: Pending::default(),
             speed: 1.0,
             input_scratch: vec![0.0; 2 * scratch_frames],
-            preroll,
+            preroll: vec![0.0; 2 * stretcher.preroll_frames()],
             stretcher,
             max_block,
         }
@@ -64,72 +76,105 @@ impl Renderer {
     pub fn apply(&mut self, cmd: Command) {
         let playing = self.transport.state() == PlayState::Playing;
         match cmd {
-            Command::Play => {
-                // Resuming during a pause/stop fade-out cancels it.
-                if matches!(self.pending, Some(Pending::Pause | Pending::Stop)) {
-                    self.pending = None;
-                    self.fading_out = false;
-                }
-                if !playing {
-                    self.fade_pos = 0;
-                    self.transport.play();
-                    self.reposition();
-                }
+            Command::Play => self.play(playing),
+            Command::Pause if playing => {
+                self.pending.halt = self.pending.halt.or(Some(Halt::Pause));
+                self.fade_up = false;
             }
-            Command::Pause if playing => self.defer(Pending::Pause),
             Command::Pause => self.transport.pause(),
-            Command::Stop if playing => self.defer(Pending::Stop),
+            Command::Stop if playing => {
+                self.pending.halt = Some(Halt::Stop);
+                self.pending.seek = None;
+                self.fade_up = false;
+            }
             Command::Stop => self.transport.stop(),
-            Command::Seek(frame) if playing => self.defer(Pending::Seek(frame)),
-            Command::Seek(frame) => self.run(Pending::Seek(frame)),
-            Command::SetDirection(d) if playing => self.defer(Pending::Direction(d)),
-            Command::SetDirection(d) => self.run(Pending::Direction(d)),
+            Command::Seek(frame) if playing => {
+                self.pending.seek = Some(frame);
+                self.fade_up = false;
+            }
+            Command::Seek(frame) => self.transport.seek(frame),
+            Command::SetDirection(d) if playing => {
+                self.pending.direction = Some(d);
+                self.fade_up = false;
+            }
+            Command::SetDirection(d) => self.transport.set_direction(d),
             Command::SetLoop(region) => {
                 // An invalid region is ignored, keeping the current loop.
                 let _ = self.transport.set_loop(region);
             }
-            Command::SetSpeed(speed) => {
-                let speed = speed.clamp(MIN_SPEED, MAX_SPEED);
-                if (speed == 1.0) == (self.speed == 1.0) {
-                    // The stretcher keeps running, so a speed change is just a new ratio.
-                    self.speed = speed;
-                } else if playing {
-                    self.defer(Pending::Speed(speed));
-                } else {
-                    self.run(Pending::Speed(speed));
-                }
-            }
+            Command::SetSpeed(speed) => self.set_speed(speed.clamp(MIN_SPEED, MAX_SPEED), playing),
             Command::SetGain(id, gain) => self.mixer.set_gain(id, gain),
             Command::SetMute(id, muted) => self.mixer.set_mute(id, muted),
             Command::SetSolo(id, soloed) => self.mixer.set_solo(id, soloed),
         }
     }
 
-    /// Queues `next` to run when the fade-out reaches silence.
-    fn defer(&mut self, next: Pending) {
-        match (self.pending, next) {
-            // The newer seek or stop supersedes the queued one; anything else runs the old one first.
-            (Some(Pending::Seek(_)), Pending::Seek(_)) | (_, Pending::Stop) => {}
-            (Some(old), _) => self.run(old),
-            (None, _) => {}
+    fn play(&mut self, playing: bool) {
+        if playing {
+            // Play during a pause/stop fade-out cancels it; a stop still rewinds.
+            match self.pending.halt.take() {
+                Some(Halt::Stop) => {
+                    self.pending.seek = Some(
+                        self.transport
+                            .loop_region()
+                            .map_or(0, |region| region.start),
+                    );
+                }
+                Some(Halt::Pause) | None => {}
+            }
+            // A queued seek, direction or speed change still waits for silence.
+            self.fade_up = self.pending.is_empty();
+        } else {
+            self.fade_pos = 0;
+            self.fade_up = true;
+            self.transport.play();
+            self.reposition();
         }
-        self.pending = Some(next);
-        self.fading_out = true;
     }
 
-    fn run(&mut self, change: Pending) {
-        match change {
-            Pending::Pause => self.transport.pause(),
-            Pending::Stop => self.transport.stop(),
-            Pending::Seek(frame) => self.transport.seek(frame),
-            Pending::Direction(d) => self.transport.set_direction(d),
-            Pending::Speed(speed) => self.speed = speed,
+    fn set_speed(&mut self, speed: f32, playing: bool) {
+        let current = self.pending.speed.unwrap_or(self.speed);
+        if (speed == 1.0) != (current == 1.0) && playing {
+            self.pending.speed = Some(speed);
+            self.fade_up = false;
+        } else if self.pending.speed.is_some() {
+            self.pending.speed = Some(speed);
+        } else {
+            // Within one side of 1.0x the stretcher keeps running: just a new ratio.
+            self.speed = speed;
+            if !playing && current != speed {
+                self.reposition();
+            }
         }
-        self.reposition();
+    }
+
+    /// Runs every queued change at the silent point, then fades back in unless halted.
+    fn run_pending(&mut self) {
+        let pending = std::mem::take(&mut self.pending);
+        if let Some(speed) = pending.speed {
+            self.speed = speed;
+        }
+        if let Some(direction) = pending.direction {
+            self.transport.set_direction(direction);
+        }
+        match pending.halt {
+            Some(Halt::Pause) => self.transport.pause(),
+            Some(Halt::Stop) => self.transport.stop(),
+            None => {}
+        }
+        if let Some(frame) = pending.seek {
+            self.transport.seek(frame);
+        }
+        // After a pause or stop the output stays silent until Play.
+        if self.transport.state() == PlayState::Playing {
+            self.reposition();
+            self.fade_up = true;
+        }
     }
 
     /// Restarts the stretcher at the transport position, fed with the audio just before it,
     /// so output starts at once instead of after the stretcher's latency of silence.
+    /// The pre-roll is full level; the caller's output fade-in hides its start.
     fn reposition(&mut self) {
         if self.speed == 1.0 {
             return;
@@ -162,20 +207,56 @@ impl Renderer {
             "out must be interleaved stereo"
         );
         debug_assert!(out.len() / 2 <= self.max_block, "block exceeds max_block");
+        let mut rest = out;
+        while !rest.is_empty() {
+            let frames = rest.len() / 2;
+            let waiting = !self.fade_up && !self.pending.is_empty();
+            // Split the block just after the frame whose gain reaches 0, so queued changes
+            // run at that frame and the rest of the block already plays their result.
+            let take = if waiting && (self.fade_pos as usize) < frames {
+                self.fade_pos as usize + 1
+            } else {
+                frames
+            };
+            let (head, tail) = rest.split_at_mut(2 * take);
+            self.render_part(head);
+            if waiting && self.fade_pos == 0 {
+                self.run_pending();
+            }
+            rest = tail;
+        }
+    }
+
+    fn render_part(&mut self, out: &mut [f32]) {
         if self.speed == 1.0 {
             self.fill(out);
-            return;
+        } else {
+            let m = ((out.len() / 2) as f32 * self.speed).round() as usize;
+            if m == 0 {
+                out.fill(0.0);
+                return;
+            }
+            // Taken (not cloned) so `fill` can borrow `self`; no allocation, put back below.
+            let mut input = std::mem::take(&mut self.input_scratch);
+            self.fill(&mut input[..2 * m]);
+            self.stretcher.process(&input[..2 * m], out);
+            self.input_scratch = input;
         }
-        let m = ((out.len() / 2) as f32 * self.speed).round() as usize;
-        if m == 0 {
-            out.fill(0.0);
-            return;
+        self.declick(out);
+    }
+
+    /// Scales `out` by the declick gain, one step per frame.
+    fn declick(&mut self, out: &mut [f32]) {
+        for pair in out.as_chunks_mut::<2>().0.iter_mut() {
+            let gain = self.fade_pos as f32 / self.fade_frames as f32;
+            pair[0] *= gain;
+            pair[1] *= gain;
+            if self.fade_up {
+                self.fade_pos = (self.fade_pos + 1).min(self.fade_frames);
+            } else {
+                self.fade_pos = self.fade_pos.saturating_sub(1);
+            }
         }
-        // Taken (not cloned) so `fill` can borrow `self`; no allocation, put back below.
-        let mut input = std::mem::take(&mut self.input_scratch);
-        self.fill(&mut input[..2 * m]);
-        self.stretcher.process(&input[..2 * m], out);
-        self.input_scratch = input;
     }
 
     /// Writes `dst.len() / 2` frames from the transport and mixer into `dst`.
@@ -183,18 +264,6 @@ impl Renderer {
         self.mixer.begin_block();
         let fade = u64::from(self.fade_frames);
         for pair in dst.as_chunks_mut::<2>().0.iter_mut() {
-            if self.fading_out && self.fade_pos == 0 {
-                self.fading_out = false;
-                if let Some(change) = self.pending.take() {
-                    self.run(change);
-                }
-            }
-            let declick = self.fade_pos as f32 / self.fade_frames as f32;
-            if self.fading_out {
-                self.fade_pos = self.fade_pos.saturating_sub(1);
-            } else if self.fade_pos < self.fade_frames {
-                self.fade_pos += 1;
-            }
             (pair[0], pair[1]) = match self.transport.next_frame() {
                 Some(f) => {
                     self.mixer.advance();
@@ -203,9 +272,11 @@ impl Renderer {
                         // The trailing edge always fades; the leading one only after a wrap.
                         let wrapped = self.transport.wrapped();
                         let forward = self.transport.direction() == Direction::Forward;
-                        loop_edge_gain(f, reg, fade, !forward || wrapped, forward || wrapped)
+                        let fade_start = !forward || wrapped;
+                        let fade_end = forward || wrapped;
+                        loop_edge_gain(f, reg, fade, fade_start, fade_end)
                     });
-                    (l * gain * declick, r * gain * declick)
+                    (l * gain, r * gain)
                 }
                 None => (0.0, 0.0),
             };
