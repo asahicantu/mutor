@@ -310,19 +310,33 @@ These are the items the plan-1 final review deferred to plan 3, which matter as 
 
 ### User validation (after Task 9)
 
+Before you start: `task analysis:setup` has run once (uv, ffmpeg and the analysis env are in place). Plug in your headphones **before** launching. The app does not follow a default-device change while it runs.
+
 1. `task run`. The first run installs npm packages and compiles, which takes a few minutes. The mutor window opens.
-2. Click **Open song…** and pick a song you know. Within seconds:
-   - the full mix plays with ▶;
-   - the header shows the title, BPM and tuning;
-   - the bar ruler appears.
-
-   The step list then shows separate and chords progressing. When stems finish, six lanes replace "Mix" without stopping playback, and the chords fill in.
+2. Click **Open song…** and pick a song you know.
+   - The file name shows and the full mix plays with ▶ as soon as it is decoded.
+   - About 10–30 s later (the worker loads its models), the header shows title/artist from the tags, plus tuning and BPM, and the bar ruler appears. Identify shows "skipped: no AcoustID key" unless `MUTOR_ACOUSTID_KEY` is set.
+   - The step list then shows separate and chords progressing. When the stems finish, six lanes replace "Mix" while it keeps playing. Expect a short gap of about 0.1 s, but no click. Speed, loop and direction carry over. Mute/solo/volume set on "Mix" reset.
+   - Chords fill in about 30 s after the stems.
 3. Practice:
-   - drag over a few bars to loop them;
-   - set speed to 0.75×;
+   - drag over a few bars to loop them (the loop snaps to bars; hold Alt for a free loop);
+   - set speed to 0.75× (the slider applies on release);
    - mute Guitar (M) and solo/unsolo others;
-   - press Space, `[` and `]`, and L.
+   - click the timeline first, then press Space, `[` and `]`, and L. Shortcuts are ignored while a slider has focus.
 
-   Listen for clicks or gaps when pausing, seeking, looping and changing speed.
-4. Close the app and reopen the same song. It opens instantly with no analysis, and your mutes, speed and loop are restored.
-5. Check Task Manager: no `python` process stays alive after closing mutor.
+   Listen for clicks or gaps when pausing, seeking, looping and changing speed, both at 1.0× and at 0.75×.
+4. Close the app, run `task run` again and open the same song. It opens with no new analysis, and your mutes, volumes, speed and loop are restored. The position starts at 0 and the direction is forward, by design. A step that failed before runs again.
+5. Check Task Manager: no `python` or `uv` process stays alive after closing mutor.
+
+## Outcome (2026-12-18)
+
+All 9 tasks are done, each reviewed, plus one whole-branch review on Opus and its fix wave (commits 6ebaf9a..210c13b). `task check` is green. The app was smoke-launched with `task run` (window up after ~46 s of incremental build, no panics, clean exit, no stray processes); no song was opened in that smoke test.
+
+Measured: the engine declick holds every transport command at the sine's natural step (max 0.029) at 0.25×, 0.75× and 1.0×, including speed changes across 1.0×, and under a 400-command random storm.
+
+Carry-over to the next plan:
+- Playhead latency compensation in the chord lane (plan 1 carry-over, not scheduled in 3a).
+- Following default-device changes and sample-rate changes without a restart.
+- htdemucs_6s weights license is unverified (credited as likely CC BY-NC); confirm with the Demucs authors.
+- Recording, sound check and monitoring (plan 4).
+- Deferred minors judged OK by the final review: CSP for packaging; the `sleep` worker task hidden in production; missing stem files never regenerated; concurrent jobs on a small GPU; loop end can't snap to the song end; DPR change on monitor move; a restored loop on open doesn't seek into it; ~0.1 s skip/repeat under the fade when crossing 1.0×.
