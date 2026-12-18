@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { song, send, setLoopFrames, clearLoop, setTrack, setSpeed } from "./store.svelte";
+  import { song, send, setLoopFrames, clearLoop, setTrack, setSpeed, view } from "./store.svelte";
   import { snapTo, frameToX, xToFrame } from "./time";
 
   // shortcut: no zoom, the whole song always fits the width; add zoom/scroll with the editing plan.
@@ -15,11 +15,25 @@
 
   const n = $derived(song.trackNames.length);
   const height = $derived(RULER + CHORD + n * LANE);
-  const frames = $derived(song.tracks?.frames ?? 0);
-  const rate = $derived(song.tracks?.sampleRate || song.pos.sampleRate || 1);
+  const frames = $derived(view.tracks?.frames ?? 0);
+  const rate = $derived(view.tracks?.sampleRate || song.pos.sampleRate || 1);
   const downs = $derived<number[]>(song.analysis?.beats?.downbeats ?? []);
   const beats = $derived<number[]>(song.analysis?.beats?.beats ?? []);
   const chords = $derived(song.analysis?.chords);
+
+  // One gain command per animation frame per track; the display updates at once.
+  const pendingGain = new Map<number, number>();
+  function gain(i: number, v: number) {
+    if (song.session) {
+      for (let k = song.session.gains.length; k <= i; k++) song.session.gains.push(1);
+      song.session.gains[i] = v;
+    }
+    if (!pendingGain.size) requestAnimationFrame(() => {
+      pendingGain.forEach((val, tr) => setTrack(tr, "gain", val));
+      pendingGain.clear();
+    });
+    pendingGain.set(i, v);
+  }
 
   const xOfSec = (t: number) => frameToX(t * rate, frames, width);
 
@@ -76,13 +90,16 @@
       const y = RULER + CHORD + i * LANE;
       g.fillStyle = i % 2 ? "#1e2024" : "#222428";
       g.fillRect(0, y, width, LANE);
-      const peaks = song.tracks?.peaks[i];
+      const peaks = view.tracks?.peaks[i];
       if (!peaks?.length) return;
       g.fillStyle = "#5b9bd5";
       const mid = y + LANE / 2, amp = LANE / 2 - 3;
       for (let x = 0; x < width; x++) {
-        const p = Math.min(peaks[Math.floor((x / width) * peaks.length)] ?? 0, 1);
-        const h = Math.max(p * amp, 0.5);
+        const i0 = Math.floor((x / width) * peaks.length);
+        const i1 = Math.max(Math.ceil(((x + 1) / width) * peaks.length), i0 + 1);
+        let p = 0;
+        for (let k = i0; k < i1; k++) p = Math.max(p, peaks[k] ?? 0);
+        const h = Math.max(Math.min(p, 1) * amp, 0.5);
         g.fillRect(x, mid - h, 1, h * 2);
       }
     });
@@ -111,7 +128,7 @@
 
   // Rebuild the static layer only when its inputs change.
   $effect(() => {
-    void [width, height, frames, downs, beats, chords, song.tracks, song.trackNames];
+    void [width, height, frames, downs, beats, chords, view.tracks, song.trackNames];
     drawStatic();
   });
 
@@ -131,20 +148,22 @@
   const localX = (e: MouseEvent) => e.clientX - canvas!.getBoundingClientRect().left;
 
   function down(e: MouseEvent) {
-    if (!frames) return;
+    if (!frames || e.button !== 0) return;
+    e.preventDefault();
     const x = localX(e);
     drag = { x0: x, x1: x, moved: false };
     const move = (m: MouseEvent) => {
       if (!drag) return;
       drag.x1 = localX(m);
-      drag.moved ||= Math.abs(drag.x1 - drag.x0) >= 4;
+      drag.moved = Math.abs(drag.x1 - drag.x0) >= 4;
     };
     const up = (u: MouseEvent) => {
       window.removeEventListener("mousemove", move);
       window.removeEventListener("mouseup", up);
       if (!drag) return;
-      const { x0, moved } = drag;
+      const x0 = drag.x0;
       const x1 = localX(u);
+      const moved = Math.abs(x1 - x0) >= 4;
       drag = null;
       if (!moved) return send({ type: "seek", frame: xToFrame(x1, frames, width) });
       let a = xToFrame(Math.min(x0, x1), frames, width);
@@ -163,6 +182,7 @@
   function key(e: KeyboardEvent) {
     const t = e.target as HTMLElement;
     if (t.closest("input, textarea, select") || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.repeat && (e.key === " " || e.key === "l" || e.key === "L")) return e.preventDefault();
     if (e.key === " ") {
       send({ type: song.pos.state === "playing" ? "pause" : "play" });
     } else if (e.key === "l" || e.key === "L") {
@@ -194,7 +214,7 @@
           </span>
           <input
             type="range" min="0" max="2" step="0.05" value={song.session?.gains[i] ?? 1}
-            oninput={(e) => setTrack(i, "gain", +e.currentTarget.value)} />
+            oninput={(e) => gain(i, +e.currentTarget.value)} />
         </div>
       {/each}
     </div>

@@ -7,7 +7,6 @@ export const song = $state({
   fileName: "",
   analysis: null as Analysis,
   trackNames: [] as string[],
-  tracks: null as TracksInfo | null,
   session: null as SongView["session"] | null,
   progress: {} as Record<string, Progress>, // by step
   pos: { frame: 0, state: "stopped", sampleRate: 48000, error: null } as Position,
@@ -16,6 +15,12 @@ export const song = $state({
   loopS: null as [number, number] | null,
   error: "",
 });
+
+/** Peaks hold ~28k numbers: a raw field is not deep-proxied; reassign it to notify. */
+class View {
+  tracks = $state.raw<TracksInfo | null>(null);
+}
+export const view = new View();
 
 export async function open(path: string) {
   song.error = "";
@@ -29,7 +34,7 @@ export async function open(path: string) {
     // re-opening the current song: keep newer stems and progress
     if (!same || v.trackNames.length >= song.trackNames.length) {
       song.trackNames = v.trackNames;
-      song.tracks = v.tracks;
+      view.tracks = v.tracks;
     }
     if (!same) song.progress = {};
     song.speed = v.session.speed;
@@ -46,7 +51,7 @@ export function send(cmd: api.TransportCmd) {
 }
 
 export function setLoopFrames(start: number, end: number) {
-  const r = song.tracks?.sampleRate || song.pos.sampleRate;
+  const r = view.tracks?.sampleRate || song.pos.sampleRate;
   song.loopS = [start / r, end / r];
   send({ type: "loop", startFrame: start, endFrame: end });
 }
@@ -85,7 +90,7 @@ export async function listenAll() {
     api.onTracksChanged((p) => {
       if (p.sha !== song.sha) return;
       song.trackNames = p.trackNames;
-      song.tracks = p.tracks;
+      view.tracks = p.tracks;
       const s = song.session; // the backend drops per-track settings when the layout changes
       if (s && s.tracks.join("\0") !== p.trackNames.join("\0")) {
         s.tracks = p.trackNames;
