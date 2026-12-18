@@ -39,6 +39,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             ping,
             commands::open_song,
+            commands::start_analysis,
             commands::transport
         ])
         .build(tauri::generate_context!())
@@ -48,6 +49,7 @@ pub fn run() {
             let state = app.state::<AppState>();
             state.stop.store(true, Ordering::Relaxed);
             state.flush();
+            state.player.shutdown(); // worker trees die through the Job handle at process exit
         }
     });
 }

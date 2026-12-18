@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, SyncSender};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use mutor_engine::{
     AudioBuffer, Command, Direction, Engine, LoopRegion, PlayState, decode_file,
@@ -51,7 +51,7 @@ pub struct Player {
     state: Arc<AtomicU8>,
     rate: Result<u32, String>,
     error: Arc<Mutex<Option<String>>>,
-    thread: Option<JoinHandle<()>>,
+    thread: Mutex<Option<JoinHandle<()>>>,
 }
 
 impl Player {
@@ -69,7 +69,7 @@ impl Player {
             state,
             rate,
             error,
-            thread: Some(thread),
+            thread: Mutex::new(Some(thread)),
         }
     }
 
@@ -126,12 +126,20 @@ impl Player {
     }
 }
 
-impl Drop for Player {
-    fn drop(&mut self) {
+impl Player {
+    /// Stops the player thread (and the device). Needed because Tauri exits the process
+    /// without dropping managed state.
+    pub fn shutdown(&self) {
         let _ = self.post(Msg::Quit);
-        if let Some(t) = self.thread.take() {
+        if let Some(t) = self.thread.lock().ok().and_then(|mut t| t.take()) {
             let _ = t.join();
         }
+    }
+}
+
+impl Drop for Player {
+    fn drop(&mut self) {
+        self.shutdown();
     }
 }
 
@@ -213,6 +221,8 @@ fn run(
     error: Arc<Mutex<Option<String>>>,
 ) {
     let mut engine: Option<Engine> = None;
+    // set after a reload; the mirror is not updated until the new engine reports Playing or 100 ms pass
+    let mut fresh: Option<Instant> = None;
     let mut s = Settings {
         speed: 1.0,
         direction: Direction::Forward,
@@ -251,7 +261,11 @@ fn run(
                         }
                         engine = Some(en);
                     });
-                if res.is_err() {
+                if res.is_ok() {
+                    // the mirror must not show 0 / Stopped while the new engine warms up
+                    position.store(prev.min(len.saturating_sub(1)), Ordering::Relaxed);
+                    fresh = Some(Instant::now());
+                } else {
                     state.store(0, Ordering::Relaxed);
                     position.store(0, Ordering::Relaxed);
                 }
@@ -259,7 +273,15 @@ fn run(
             }
             Err(mpsc::RecvTimeoutError::Timeout) => {}
         }
-        if let Some(e) = &engine {
+        if fresh.is_some_and(|t| {
+            t.elapsed() > Duration::from_millis(100)
+                || engine
+                    .as_ref()
+                    .is_some_and(|e| e.state() == PlayState::Playing)
+        }) {
+            fresh = None;
+        }
+        if let (Some(e), None) = (&engine, fresh) {
             position.store(e.position(), Ordering::Relaxed);
             let st = e.state();
             // natural end: a later reload must not auto-play from the end
@@ -346,6 +368,25 @@ mod tests {
         wait(300);
         assert_eq!(p.state(), PlayState::Playing);
         assert!(p.position() > 0);
+    }
+
+    #[test]
+    #[ignore]
+    fn device_reload_does_not_jump_to_start() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = Player::start();
+        p.load(&[sine(dir.path(), "a.wav", 5)]).unwrap();
+        p.send(Command::Play).unwrap();
+        wait(500);
+        let old = p.position();
+        assert!(old > 0);
+        p.load(&[sine(dir.path(), "a.wav", 5), sine(dir.path(), "b.wav", 5)])
+            .unwrap();
+        let now = p.position();
+        assert!(now + p.sample_rate() as u64 / 20 >= old, "{now} < {old}");
+        wait(200);
+        assert_eq!(p.state(), PlayState::Playing);
+        assert!(p.position() >= old);
     }
 
     #[test]

@@ -15,6 +15,9 @@ pub struct Session {
     pub muted: Vec<bool>,
     pub soloed: Vec<bool>,
     pub speed: f32,
+    /// Track names the per-track vectors were saved for.
+    #[serde(default)]
+    pub tracks: Vec<String>,
     /// Loop region in seconds, since the device rate can change.
     pub loop_s: Option<(f64, f64)>,
 }
@@ -28,6 +31,7 @@ impl Session {
             muted: Vec::new(),
             soloed: Vec::new(),
             speed: 1.0,
+            tracks: Vec::new(),
             loop_s: None,
         }
     }
@@ -141,6 +145,7 @@ mod tests {
             muted: vec![false, true],
             soloed: vec![true, false],
             speed: 0.75,
+            tracks: vec!["Mix".to_string()],
             loop_s: Some((30.0, 45.5)),
         };
         save_session(dir.path(), &session).unwrap();

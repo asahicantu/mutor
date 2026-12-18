@@ -4,6 +4,7 @@
 //! `analysis-updated {sha, analysis}`, `tracks-changed {sha, trackNames, tracks}`,
 //! `position {frame, state, sampleRate}`.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -28,6 +29,7 @@ const MAX_TRACKS: usize = 64;
 pub struct Song {
     pub sha: String,
     pub dir: PathBuf,
+    pub source: PathBuf,
     pub track_names: Vec<String>,
     pub session: Session,
     dirty: bool,
@@ -39,6 +41,8 @@ pub struct AppState {
     pub current: Mutex<Option<Song>>,
     /// Serialises "load tracks and make them current" between open_song and the analysis thread.
     load_lock: Mutex<()>,
+    /// Shas with an analysis job in flight.
+    running: Mutex<HashSet<String>>,
     pub stop: Arc<AtomicBool>,
 }
 
@@ -48,6 +52,7 @@ impl AppState {
             player: Player::start(),
             current: Mutex::new(None),
             load_lock: Mutex::new(()),
+            running: Mutex::new(HashSet::new()),
             stop: Arc::new(AtomicBool::new(false)),
         }
     }
@@ -119,32 +124,36 @@ impl TransportCmd {
         }
     }
 
-    /// Mirrors the setting into the saved session.
-    fn record(&self, s: &mut Session, rate: u32) {
-        fn set<T: Clone>(v: &mut Vec<T>, i: usize, x: T, default: T) {
-            if i < MAX_TRACKS {
-                if v.len() <= i {
-                    v.resize(i + 1, default);
-                }
-                v[i] = x;
+    /// Mirrors the setting into the saved session; true if a saved field changed.
+    fn record(&self, s: &mut Session, rate: u32) -> bool {
+        fn set<T: Clone + PartialEq>(v: &mut Vec<T>, i: usize, x: T, default: T) -> bool {
+            if i >= MAX_TRACKS {
+                return false;
             }
+            if v.len() <= i {
+                v.resize(i + 1, default);
+            }
+            let changed = v[i] != x;
+            v[i] = x;
+            changed
         }
         match *self {
-            Self::Speed { value } => s.speed = value,
+            Self::Speed { value } => std::mem::replace(&mut s.speed, value) != value,
             Self::Loop {
                 start_frame,
                 end_frame,
             } => {
-                s.loop_s = Some((
+                let l = Some((
                     frames_to_secs(start_frame, rate),
                     frames_to_secs(end_frame, rate),
-                ))
+                ));
+                std::mem::replace(&mut s.loop_s, l) != l
             }
-            Self::ClearLoop => s.loop_s = None,
+            Self::ClearLoop => s.loop_s.take().is_some(),
             Self::Gain { track, value } => set(&mut s.gains, track, value, 1.0),
             Self::Mute { track, on } => set(&mut s.muted, track, on, false),
             Self::Solo { track, on } => set(&mut s.soloed, track, on, false),
-            _ => {}
+            _ => false,
         }
     }
 }
@@ -189,7 +198,6 @@ fn stem_names() -> Vec<String> {
 fn apply_session(player: &Player, s: &Session, tracks: usize) {
     let rate = player.sample_rate();
     let _ = player.send(Command::SetSpeed(s.speed));
-    let _ = player.send(Command::SetDirection(Direction::Forward));
     let _ = player.send(Command::SetLoop(s.loop_s.map(|(a, b)| LoopRegion {
         start: secs_to_frames(a, rate),
         end: secs_to_frames(b, rate),
@@ -205,50 +213,62 @@ fn apply_session(player: &Player, s: &Session, tracks: usize) {
             s.soloed.get(i).copied().unwrap_or(false),
         ));
     }
-    let _ = player.send(Command::Seek(0));
+}
+
+/// Per-track settings only make sense for the layout they were saved with.
+fn reset_on_layout_change(s: &mut Session, names: &[String]) -> bool {
+    if s.tracks == names {
+        return false;
+    }
+    s.gains.clear();
+    s.muted.clear();
+    s.soloed.clear();
+    s.tracks = names.to_vec();
+    true
 }
 
 #[tauri::command]
-pub async fn open_song(
-    app: AppHandle,
-    state: State<'_, AppState>,
-    path: String,
-) -> Result<SongView, String> {
+pub async fn open_song(app: AppHandle, path: String) -> Result<SongView, String> {
+    tauri::async_runtime::spawn_blocking(move || open_song_blocking(&app, path))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+fn open_song_blocking(app: &AppHandle, path: String) -> Result<SongView, String> {
+    let state = app.state::<AppState>();
     let source = PathBuf::from(&path);
     let sha = sha256_file(&source).map_err(|e| format!("cannot read {path}: {e}"))?;
     let dir = song_dir(&library_root(), &sha);
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let mut session = load_session(&dir).unwrap_or_else(|| Session::new(path.clone()));
+    session.source = path;
     let analysis = read_json(&dir.join("analysis.json"));
     let (paths, track_names) = match analysis.as_ref().and_then(|a| stem_paths(a, &dir)) {
         Some(p) => (p, stem_names()),
         None => (vec![source.clone()], vec!["Mix".to_string()]),
     };
+    let dirty = reset_on_layout_change(&mut session, &track_names);
 
     let (tracks, old) = {
         let _guard = lock(&state.load_lock);
         let _ = state.player.send(Command::Stop); // a reload must not resume the old song
         let tracks = state.player.load(&paths)?;
         apply_session(&state.player, &session, paths.len());
+        let _ = state.player.send(Command::SetDirection(Direction::Forward));
+        let _ = state.player.send(Command::Seek(0));
         let old = lock(&state.current).replace(Song {
             sha: sha.clone(),
-            dir: dir.clone(),
+            dir,
+            source,
             track_names: track_names.clone(),
             session: session.clone(),
-            dirty: false,
+            dirty,
             last_save: Instant::now(),
         });
         (tracks, old)
     };
     if let Some(mut old) = old.filter(|o| o.dirty) {
         save(&mut old);
-    }
-    session.source = path;
-
-    let complete = analysis.as_ref().is_some_and(is_complete);
-    if !complete {
-        let (app, sha, dir, source) = (app.clone(), sha.clone(), dir.clone(), source.clone());
-        std::thread::spawn(move || analysis_thread(app, sha, dir, source));
     }
     Ok(SongView {
         sha,
@@ -259,7 +279,44 @@ pub async fn open_song(
     })
 }
 
-fn analysis_thread(app: AppHandle, sha: String, dir: PathBuf, source: PathBuf) {
+/// Removes the sha from the running set when the job ends, even on panic.
+struct JobGuard<'a> {
+    set: &'a Mutex<HashSet<String>>,
+    sha: String,
+}
+
+impl Drop for JobGuard<'_> {
+    fn drop(&mut self) {
+        lock(self.set).remove(&self.sha);
+    }
+}
+
+/// Starts analysis for the current song if incomplete and not already running. Idempotent.
+/// The UI calls it after `open_song` resolves, so it already knows the sha for early events.
+#[tauri::command]
+pub fn start_analysis(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    let (sha, dir, source) = match lock(&state.current).as_ref() {
+        Some(s) => (s.sha.clone(), s.dir.clone(), s.source.clone()),
+        None => return Err("no song open".into()),
+    };
+    if read_json(&dir.join("analysis.json")).is_some_and(|a| is_complete(&a)) {
+        return Ok(());
+    }
+    if !lock(&state.running).insert(sha.clone()) {
+        return Ok(());
+    }
+    std::thread::spawn(move || {
+        let state = app.state::<AppState>();
+        let _guard = JobGuard {
+            set: &state.running,
+            sha: sha.clone(),
+        };
+        analysis_thread(&app, sha, dir, source);
+    });
+    Ok(())
+}
+
+fn analysis_thread(app: &AppHandle, sha: String, dir: PathBuf, source: PathBuf) {
     let progress = |step: &str, value: f64, message: &str| {
         let _ = app.emit(
             "analysis-progress",
@@ -278,7 +335,7 @@ fn analysis_thread(app: AppHandle, sha: String, dir: PathBuf, source: PathBuf) {
         } => progress(&step, value, &message),
         JobEvent::Updated(a) => {
             let _ = app.emit("analysis-updated", json!({"sha": sha, "analysis": a}));
-            load_stems(&app, &sha, &dir, &a);
+            load_stems(app, &sha, &dir, &a);
         }
     };
     run_analysis(&mut worker, &source, &sha, &dir, &mut emit);
@@ -309,13 +366,10 @@ fn load_stems(app: &AppHandle, sha: &str, dir: &Path, a: &Value) {
     };
     let names = stem_names();
     if let Some(s) = lock(&state.current).as_mut() {
-        // the Mix settings do not map onto stems: start them from defaults
-        s.session.gains.clear();
-        s.session.muted.clear();
-        s.session.soloed.clear();
+        // the reload restored position, speed, loop and direction itself
+        s.dirty |= reset_on_layout_change(&mut s.session, &names);
         s.track_names = names.clone();
-        s.dirty = true;
-        apply_session_keep_position(&state.player, &s.session, names.len());
+        apply_session(&state.player, &s.session, names.len());
     }
     let _ = app.emit(
         "tracks-changed",
@@ -323,21 +377,13 @@ fn load_stems(app: &AppHandle, sha: &str, dir: &Path, a: &Value) {
     );
 }
 
-/// Like `apply_session` but the reload already restored the position.
-fn apply_session_keep_position(player: &Player, s: &Session, tracks: usize) {
-    let pos = player.position();
-    apply_session(player, s, tracks);
-    let _ = player.send(Command::Seek(pos));
-}
-
 #[tauri::command]
 pub fn transport(state: State<'_, AppState>, cmd: TransportCmd) -> Result<(), String> {
     state.player.send(cmd.to_command())?;
     let rate = state.player.sample_rate();
     if let Some(s) = lock(&state.current).as_mut() {
-        cmd.record(&mut s.session, rate);
-        s.dirty = true;
-        if s.last_save.elapsed() >= SAVE_EVERY {
+        s.dirty |= cmd.record(&mut s.session, rate);
+        if s.dirty && s.last_save.elapsed() >= SAVE_EVERY {
             save(s);
         }
     }
@@ -433,7 +479,7 @@ mod tests {
     #[test]
     fn record_updates_session() {
         let mut s = Session::new("x".into());
-        TransportCmd::Mute { track: 2, on: true }.record(&mut s, 48000);
+        assert!(TransportCmd::Mute { track: 2, on: true }.record(&mut s, 48000));
         assert_eq!(s.muted, vec![false, false, true]);
         TransportCmd::Loop {
             start_frame: 48000,
@@ -447,6 +493,42 @@ mod tests {
         }
         .record(&mut s, 48000);
         assert!(s.gains.is_empty());
+    }
+
+    #[test]
+    fn seek_and_play_do_not_dirty_the_session() {
+        let mut s = Session::new("x".into());
+        for c in [
+            TransportCmd::Seek { frame: 9 },
+            TransportCmd::Play,
+            TransportCmd::Direction { reverse: true },
+            TransportCmd::Speed { value: 1.0 },
+        ] {
+            assert!(!c.record(&mut s, 48000));
+        }
+        assert!(TransportCmd::Speed { value: 0.5 }.record(&mut s, 48000));
+    }
+
+    #[test]
+    fn layout_change_resets_per_track_settings() {
+        let mut s = Session::new("x".into());
+        let mix = vec!["Mix".to_string()];
+        assert!(reset_on_layout_change(&mut s, &mix));
+        s.gains = vec![0.5];
+        assert!(!reset_on_layout_change(&mut s, &mix));
+        assert_eq!(s.gains, vec![0.5]);
+        assert!(reset_on_layout_change(&mut s, &stem_names()));
+        assert!(s.gains.is_empty());
+    }
+
+    #[test]
+    fn job_guard_removes_sha_on_drop() {
+        let set = Mutex::new(HashSet::from(["a".to_string()]));
+        drop(JobGuard {
+            set: &set,
+            sha: "a".into(),
+        });
+        assert!(set.lock().unwrap().is_empty());
     }
 
     #[test]
