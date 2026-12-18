@@ -46,8 +46,12 @@ export async function open(path: string) {
   }
 }
 
+// transport is an async command (tokio pool), so chain invokes to keep them in order
+let queue: Promise<unknown> = Promise.resolve();
 export function send(cmd: api.TransportCmd) {
-  api.transport(cmd).then(() => (song.error = ""), (e) => (song.error = String(e)));
+  queue = queue.then(() =>
+    api.transport(cmd).then(() => (song.error = ""), (e) => (song.error = String(e))),
+  );
 }
 
 export function setLoopFrames(start: number, end: number) {
