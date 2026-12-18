@@ -23,12 +23,17 @@
 
   // One gain command per animation frame per track; the display updates at once.
   const pendingGain = new Map<number, number>();
+  let gainRaf = 0;
+  function dropPendingGain() {
+    cancelAnimationFrame(gainRaf);
+    pendingGain.clear();
+  }
   function gain(i: number, v: number) {
     if (song.session) {
       for (let k = song.session.gains.length; k <= i; k++) song.session.gains.push(1);
       song.session.gains[i] = v;
     }
-    if (!pendingGain.size) requestAnimationFrame(() => {
+    if (!pendingGain.size) gainRaf = requestAnimationFrame(() => {
       pendingGain.forEach((val, tr) => setTrack(tr, "gain", val));
       pendingGain.clear();
     });
@@ -132,6 +137,16 @@
     drawStatic();
   });
 
+  // a new song or a track reload invalidates track indexes; the loop is per song
+  $effect(() => {
+    void song.trackNames;
+    dropPendingGain();
+  });
+  $effect(() => {
+    void song.sha;
+    lastLoop = null;
+  });
+
   onMount(() => {
     const ro = new ResizeObserver(() => (width = Math.max(wrap.clientWidth - STRIP, 100)));
     ro.observe(wrap);
@@ -142,6 +157,7 @@
     return () => {
       ro.disconnect();
       cancelAnimationFrame(raf);
+      dropPendingGain();
     };
   });
 

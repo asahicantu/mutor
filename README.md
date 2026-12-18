@@ -8,7 +8,7 @@ Requires Rust (MSVC toolchain), LLVM and FFmpeg (`task setup`, requires scoop) a
 | Command | What it does |
 | --- | --- |
 | `task setup` | Install build prerequisites (LLVM/libclang, Chromaprint, FFmpeg) with scoop |
-| `task test` | Run all tests |
+| `task test` | Run all tests except the app's, which `task app:test` runs |
 | `task test:device` | Run tests that need an audio device |
 | `task lint` | Run clippy with warnings as errors |
 | `task fmt` | Format all code |

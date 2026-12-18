@@ -3,6 +3,13 @@ resolver = "3"
 members = ["crates/engine", "app/src-tauri"]
 
 # Optimize the audio path in debug builds so playback in `tauri dev` does not glitch.
+# Dependencies (symphonia, sha2, ...) and the peaks code in mutor-app also run optimized, so opening a song is fast.
+[profile.dev.package."*"]
+opt-level = 3
+
+[profile.dev.package.mutor-app]
+opt-level = 3
+
 [profile.dev.package.mutor-engine]
 opt-level = 3
 

@@ -2,7 +2,7 @@
 //!
 //! Events (all JSON, camelCase): `analysis-progress {sha, step, value, message}`,
 //! `analysis-updated {sha, analysis}`, `tracks-changed {sha, trackNames, tracks}`,
-//! `position {frame, state, sampleRate}`.
+//! `position {frame, state, sampleRate, error}`.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tauri::{AppHandle, Emitter, Manager, State};
 
-use crate::job::{JobEvent, is_complete, run_analysis};
+use crate::job::{JobEvent, needs_analysis, run_analysis};
 use crate::library::{
     Session, library_root, load_session, read_json, save_session, sha256_file, song_dir,
 };
@@ -299,7 +299,7 @@ pub fn start_analysis(app: AppHandle, state: State<'_, AppState>) -> Result<(), 
         Some(s) => (s.sha.clone(), s.dir.clone(), s.source.clone()),
         None => return Err("no song open".into()),
     };
-    if read_json(&dir.join("analysis.json")).is_some_and(|a| is_complete(&a)) {
+    if read_json(&dir.join("analysis.json")).is_some_and(|a| !needs_analysis(&a)) {
         return Ok(());
     }
     if !lock(&state.running).insert(sha.clone()) {
@@ -377,7 +377,7 @@ fn load_stems(app: &AppHandle, sha: &str, dir: &Path, a: &Value) {
     );
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn transport(state: State<'_, AppState>, cmd: TransportCmd) -> Result<(), String> {
     state.player.send(cmd.to_command())?;
     let rate = state.player.sample_rate();

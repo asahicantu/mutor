@@ -54,6 +54,9 @@ export function setLoopFrames(start: number, end: number) {
   const r = view.tracks?.sampleRate || song.pos.sampleRate;
   song.loopS = [start / r, end / r];
   send({ type: "loop", startFrame: start, endFrame: end });
+  // the transport wraps only inside the region, so bring a playhead outside it in
+  const f = song.pos.frame;
+  if (f < start || f >= end) send({ type: "seek", frame: start });
 }
 
 export function clearLoop() {

@@ -15,7 +15,7 @@ Each dependency: name — license — url.
 - PyTorch (torch, torchaudio) — BSD-3-Clause — https://github.com/pytorch/pytorch
 - demucs — MIT — https://github.com/adefossez/demucs
 - beat_this — MIT — https://github.com/CPJKU/beat_this
-- madmom — BSD code, models CC BY-NC-SA 4.0 — https://github.com/CPJKU/madmom
+- madmom — BSD code; bundled models (incl. the chord CNN/CRF models used for chords) CC BY-NC-SA 4.0, per madmom/models/LICENSE — https://github.com/CPJKU/madmom
 - librosa — ISC — https://github.com/librosa/librosa
 - tinytag — MIT — https://github.com/tinytag/tinytag
 - pyacoustid — MIT — https://github.com/beetbox/pyacoustid
@@ -38,3 +38,5 @@ Each dependency: name — license — url.
 - vite — MIT — https://github.com/vitejs/vite
 - typescript — Apache-2.0 — https://github.com/microsoft/TypeScript
 - windows-sys — MIT OR Apache-2.0 — https://github.com/microsoft/windows-rs
+- Demucs htdemucs_6s pretrained weights — license unclear; the Demucs README says it was trained on Meta internal data, which likely means CC BY-NC, so treat as non-commercial (fine for this free app) — https://github.com/adefossez/demucs
+- beat_this checkpoint `final0` (pretrained weights) — MIT, per the beat_this README; some training data is under limited licenses — https://github.com/CPJKU/beat_this

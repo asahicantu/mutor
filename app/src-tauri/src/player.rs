@@ -247,6 +247,11 @@ fn run(
                 }
             }
             Ok(Msg::Load(bufs, reply)) => {
+                // fade out first so the swap does not cut the audio; the settings still say playing
+                if let Some(e) = engine.as_mut().filter(|e| e.state() == PlayState::Playing) {
+                    let _ = e.send(Command::Pause);
+                    std::thread::sleep(Duration::from_millis(20));
+                }
                 let prev = engine.as_ref().map_or(0, |e| e.position());
                 engine = None; // release the device before opening it again
                 let len = bufs.iter().map(|b| b.frames()).max().unwrap_or(0);
@@ -262,6 +267,9 @@ fn run(
                         engine = Some(en);
                     });
                 if res.is_ok() {
+                    if let Ok(mut g) = error.lock() {
+                        *g = None;
+                    }
                     // the mirror must not show 0 / Stopped while the new engine warms up
                     position.store(prev.min(len.saturating_sub(1)), Ordering::Relaxed);
                     fresh = Some(Instant::now());

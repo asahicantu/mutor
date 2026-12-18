@@ -16,6 +16,7 @@ pub enum JobEvent {
 pub const STEPS: [&str; 6] = ["tags", "identify", "tuning", "beats", "separate", "chords"];
 
 /// True when every step key is present and none holds an error.
+#[cfg(test)]
 pub fn is_complete(a: &Value) -> bool {
     STEPS
         .iter()
@@ -34,6 +35,12 @@ fn is_done(a: &Value, step: &str, key_set: bool) -> bool {
         ("identify", Some("no AcoustID key")) => !key_set,
         _ => true,
     }
+}
+
+/// True when any step still has to run, including the retried skips.
+pub fn needs_analysis(a: &Value) -> bool {
+    let key_set = std::env::var("MUTOR_ACOUSTID_KEY").is_ok_and(|k| !k.is_empty());
+    STEPS.iter().any(|s| !is_done(a, s, key_set))
 }
 
 pub fn run_analysis(
@@ -171,6 +178,22 @@ mod tests {
         assert!(is_done(&c, "chords", false));
         c["stems"] = json!({"bass": "stems/bass.wav"});
         assert!(!is_done(&c, "chords", false));
+    }
+
+    #[test]
+    fn needs_analysis_sees_retryable_skips() {
+        let mut a = json!({});
+        for s in STEPS {
+            a[s] = json!({});
+        }
+        assert!(!needs_analysis(&a));
+        a["chords"] = json!({"skipped": "no stems"});
+        assert!(!needs_analysis(&a));
+        a["stems"] = json!({"bass": "stems/bass.wav"});
+        assert!(needs_analysis(&a));
+        a["chords"] = json!({});
+        a["beats"] = json!({"error": "x"});
+        assert!(needs_analysis(&a));
     }
 
     fn progress_count(w: &mut Worker, src: &Path, dir: &Path) -> (usize, Value) {
