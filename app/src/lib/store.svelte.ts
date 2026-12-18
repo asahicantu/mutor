@@ -56,6 +56,22 @@ export function clearLoop() {
   send({ type: "clearLoop" });
 }
 
+/** Sends a per-track change and mirrors it into the session so the controls follow. */
+export function setTrack(track: number, key: "mute" | "solo" | "gain", v: boolean | number) {
+  const s = song.session;
+  if (s) {
+    const a = key === "gain" ? s.gains : key === "mute" ? s.muted : s.soloed;
+    for (let i = a.length; i <= track; i++) (a as (boolean | number)[]).push(key === "gain" ? 1 : false);
+    (a as (boolean | number)[])[track] = v;
+  }
+  send(key === "gain" ? { type: "gain", track, value: v as number } : { type: key, track, on: v as boolean });
+}
+
+export function setSpeed(v: number) {
+  song.speed = Math.min(1.5, Math.max(0.25, Math.round(v * 20) / 20));
+  send({ type: "speed", value: song.speed });
+}
+
 /** Subscribes to backend events; returns the unsubscribe function. */
 export async function listenAll() {
   const un = await Promise.all([
@@ -70,6 +86,13 @@ export async function listenAll() {
       if (p.sha !== song.sha) return;
       song.trackNames = p.trackNames;
       song.tracks = p.tracks;
+      const s = song.session; // the backend drops per-track settings when the layout changes
+      if (s && s.tracks.join("\0") !== p.trackNames.join("\0")) {
+        s.tracks = p.trackNames;
+        s.gains = [];
+        s.muted = [];
+        s.soloed = [];
+      }
     }),
   ]);
   return () => un.forEach((f) => f());

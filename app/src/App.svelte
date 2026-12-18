@@ -2,6 +2,7 @@
   import { onMount } from "svelte";
   import Header from "./lib/Header.svelte";
   import Transport from "./lib/Transport.svelte";
+  import Timeline from "./lib/Timeline.svelte";
   import { listenAll } from "./lib/store.svelte";
 
   onMount(() => {
@@ -13,7 +14,7 @@
 <Header />
 <Transport />
 <main>
-  <!-- Task 8: timeline and track lanes go here -->
+  <Timeline />
 </main>
 
 <style>
