@@ -1,7 +1,15 @@
+mod commands;
 mod job;
 mod library;
 mod player;
 mod worker;
+
+use std::sync::atomic::Ordering;
+use std::time::Duration;
+
+use commands::AppState;
+use serde_json::json;
+use tauri::{Emitter, Manager, RunEvent};
 
 #[tauri::command]
 fn ping() -> &'static str {
@@ -9,11 +17,39 @@ fn ping() -> &'static str {
 }
 
 pub fn run() {
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .invoke_handler(tauri::generate_handler![ping])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .manage(AppState::new())
+        .setup(|app| {
+            let handle = app.handle().clone();
+            let stop = app.state::<AppState>().stop.clone();
+            std::thread::spawn(move || {
+                while !stop.load(Ordering::Relaxed) {
+                    let p = &handle.state::<AppState>().player;
+                    let state = format!("{:?}", p.state()).to_lowercase();
+                    let _ = handle.emit(
+                        "position",
+                        json!({"frame": p.position(), "state": state, "sampleRate": p.sample_rate(), "error": p.last_error()}),
+                    );
+                    std::thread::sleep(Duration::from_millis(33));
+                }
+            });
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            ping,
+            commands::open_song,
+            commands::transport
+        ])
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application");
+    app.run(|app, event| {
+        if let RunEvent::Exit = event {
+            let state = app.state::<AppState>();
+            state.stop.store(true, Ordering::Relaxed);
+            state.flush();
+        }
+    });
 }
 
 #[cfg(test)]

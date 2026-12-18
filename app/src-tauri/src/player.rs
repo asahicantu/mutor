@@ -1,5 +1,3 @@
-#![allow(dead_code)] // used from Task 6
-
 //! Player thread: owns the (non-Send) engine, reloads tracks while keeping the transport settings.
 
 use std::collections::HashMap;
@@ -48,7 +46,7 @@ enum Msg {
 }
 
 pub struct Player {
-    tx: Mutex<Sender<Msg>>,
+    tx: Sender<Msg>,
     position: Arc<AtomicU64>,
     state: Arc<AtomicU8>,
     rate: Result<u32, String>,
@@ -66,7 +64,7 @@ impl Player {
         let (p, s, e) = (position.clone(), state.clone(), error.clone());
         let thread = std::thread::spawn(move || run(rx, p, s, e));
         Player {
-            tx: Mutex::new(tx),
+            tx,
             position,
             state,
             rate,
@@ -76,8 +74,8 @@ impl Player {
     }
 
     fn post(&self, msg: Msg) -> Result<(), String> {
-        let tx = self.tx.lock().map_err(|e| e.to_string())?;
-        tx.send(msg)
+        self.tx
+            .send(msg)
             .map_err(|_| "player thread stopped".to_string())
     }
 
@@ -253,14 +251,23 @@ fn run(
                         }
                         engine = Some(en);
                     });
+                if res.is_err() {
+                    state.store(0, Ordering::Relaxed);
+                    position.store(0, Ordering::Relaxed);
+                }
                 let _ = reply.send(res);
             }
             Err(mpsc::RecvTimeoutError::Timeout) => {}
         }
         if let Some(e) = &engine {
             position.store(e.position(), Ordering::Relaxed);
+            let st = e.state();
+            // natural end: a later reload must not auto-play from the end
+            if st == PlayState::Stopped && state.load(Ordering::Relaxed) == 1 {
+                s.playing = false;
+            }
             state.store(
-                match e.state() {
+                match st {
                     PlayState::Stopped => 0,
                     PlayState::Playing => 1,
                     PlayState::Paused => 2,
@@ -278,6 +285,12 @@ fn run(
 mod tests {
     use super::*;
     use std::path::Path;
+
+    #[allow(dead_code)]
+    fn player_is_send_sync() {
+        fn ok<T: Send + Sync>() {}
+        ok::<Player>();
+    }
 
     fn buf(l: Vec<f32>, r: Vec<f32>) -> AudioBuffer {
         AudioBuffer {

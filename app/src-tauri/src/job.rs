@@ -1,6 +1,3 @@
-// used from Task 6
-#![allow(dead_code)]
-
 use crate::library::{read_json, write_json_atomic};
 use crate::worker::Worker;
 use serde_json::{Value, json};

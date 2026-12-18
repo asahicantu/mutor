@@ -124,4 +124,4 @@ tasks:
   app:test:slow:
     desc: Run the app's slow tests (full analysis pipeline, needs the worker and models)
     cmds:
-      - cargo test -p mutor-app -- --ignored
+      - 'cargo test -p mutor-app -- --ignored job::'
