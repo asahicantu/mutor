@@ -87,7 +87,9 @@ export function setSpeed(v: number) {
 /** Subscribes to backend events; returns the unsubscribe function. */
 export async function listenAll() {
   const un = await Promise.all([
-    api.onPosition((p) => (song.pos = p)),
+    api.onPosition((p) => {
+      song.pos = p;
+    }),
     api.onAnalysisProgress((p) => {
       if (p.sha === song.sha) song.progress[p.step] = p;
     }),
