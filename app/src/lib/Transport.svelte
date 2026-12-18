@@ -1,20 +1,12 @@
 <script lang="ts">
   import { song, send, clearLoop } from "./store.svelte";
+  import { barBeat } from "./time";
 
   const playing = $derived(song.pos.state === "playing");
   const t = $derived(song.pos.frame / (song.pos.sampleRate || 1));
-  const a = $derived(song.analysis as any);
+  const a = $derived(song.analysis);
 
-  // bar = downbeats <= t; beat = beats since that downbeat, plus 1
-  const bb = $derived.by(() => {
-    const downs: number[] = a?.beats?.downbeats ?? [];
-    const beats: number[] = a?.beats?.beats ?? [];
-    if (!beats.length) return "—";
-    const bar = downs.filter((d) => d <= t).length;
-    const last = bar ? downs[bar - 1] : -Infinity;
-    const beat = beats.filter((b) => b <= t && b >= last).length + 1;
-    return `${bar}.${beat}`;
-  });
+  const bb = $derived(barBeat(t, a?.beats?.beats ?? [], a?.beats?.downbeats ?? []));
   const clock = $derived(
     `${String(Math.floor(t / 60)).padStart(2, "0")}:${(t % 60).toFixed(1).padStart(4, "0")}`,
   );
@@ -34,10 +26,8 @@
   <label>
     <input
       type="range" min="0.25" max="1.5" step="0.05" value={song.speed}
-      oninput={(e) => {
-        song.speed = +e.currentTarget.value;
-        send({ type: "speed", value: song.speed });
-      }} />
+      oninput={(e) => (song.speed = +e.currentTarget.value)}
+      onchange={() => send({ type: "speed", value: song.speed })} />
     {song.speed.toFixed(2).replace(/0$/, "")}×
   </label>
   <span class="pos">{bb} · {clock}</span>

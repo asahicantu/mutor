@@ -12,13 +12,13 @@
     if (typeof path === "string") await open(path);
   }
 
-  const a = $derived(song.analysis as any);
+  const a = $derived(song.analysis);
   const title = $derived.by(() => {
     if (!song.sha) return "No song open";
     const src = a?.identify?.title ? a.identify : a?.tags?.title ? a.tags : null;
     if (!src) return song.fileName;
     const year = src.year ? ` (${src.year})` : "";
-    return `${src.artist ?? "?"} – ${src.title}${year}`;
+    return `${src.artist ? src.artist + " – " : ""}${src.title}${year}`;
   });
   const bpm = $derived(a?.beats?.tempo_bpm);
   const cents = $derived(a?.tuning?.cents);
@@ -46,7 +46,7 @@
     {#if cents != null}<span>{cents >= 0 ? "+" : ""}{Math.round(cents)}¢</span>{/if}
     {#if device}<span>{device}</span>{/if}
   </div>
-  {#if banner}<div class="banner">{banner}</div>{/if}
+  {#if banner}<div class="banner">{banner} <button onclick={() => (song.error = "")}>✕</button></div>{/if}
   {#if song.sha}
     <ul class="steps">
       {#each STEPS as step}

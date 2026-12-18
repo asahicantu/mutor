@@ -21,13 +21,17 @@ export async function open(path: string) {
   song.error = "";
   try {
     const v = await api.openSong(path);
+    const same = v.sha === song.sha;
     song.sha = v.sha;
     song.fileName = path.split(/[\\/]/).pop() ?? path;
     song.analysis = v.analysis;
-    song.trackNames = v.trackNames;
-    song.tracks = v.tracks;
     song.session = v.session;
-    song.progress = {};
+    // re-opening the current song: keep newer stems and progress
+    if (!same || v.trackNames.length >= song.trackNames.length) {
+      song.trackNames = v.trackNames;
+      song.tracks = v.tracks;
+    }
+    if (!same) song.progress = {};
     song.speed = v.session.speed;
     song.loopS = v.session.loopS;
     song.reverse = false; // backend resets direction on open
@@ -38,7 +42,7 @@ export async function open(path: string) {
 }
 
 export function send(cmd: api.TransportCmd) {
-  api.transport(cmd).catch((e) => (song.error = String(e)));
+  api.transport(cmd).then(() => (song.error = ""), (e) => (song.error = String(e)));
 }
 
 export function setLoopFrames(start: number, end: number) {

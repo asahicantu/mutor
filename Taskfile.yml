@@ -112,9 +112,10 @@ tasks:
       - npm --prefix app run check
 
   app:test:
-    desc: Run the app's Rust tests
+    desc: Run the app's Rust and UI tests
     cmds:
       - cargo test -p mutor-app
+      - npm --prefix app run test
 
   app:test:device:
     desc: Run the app's audio device tests (needs an output device)
