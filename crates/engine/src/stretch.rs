@@ -3,7 +3,7 @@
 use signalsmith_stretch::Stretch;
 
 /// Interleaved-stereo time stretcher; the input/output length ratio sets the speed.
-pub struct Stretcher {
+pub(crate) struct Stretcher {
     inner: Stretch,
 }
 
@@ -21,6 +21,16 @@ impl Stretcher {
 
     pub fn reset(&mut self) {
         self.inner.reset();
+    }
+
+    /// Pre-roll length `seek` wants: one block plus one interval, which is 2.5x the input latency.
+    pub fn preroll_frames(&self) -> usize {
+        self.inner.input_latency() * 5 / 2
+    }
+
+    /// Feeds interleaved `input` as pre-roll so output starts at once, without a silent gap.
+    pub fn seek(&mut self, input: &[f32], speed: f64) {
+        self.inner.seek(input, speed);
     }
 }
 

@@ -4,29 +4,31 @@ use std::sync::Arc;
 
 use crate::buffer::AudioBuffer;
 use crate::command::TrackId;
+use crate::transport::fade_frames;
 
 /// Largest gain a track can be set to.
 const MAX_GAIN: f32 = 2.0;
 
-/// Per-track mixing state. `begin_block` moves `current_gain` to the previous
-/// `target_gain` and recomputes `target_gain`; frames ramp between the two.
+/// Per-track mixing state. `begin_block` retargets; `advance` moves `current_gain`
+/// toward `target_gain` by `step` per frame, so a ramp spans blocks.
 struct TrackState {
     gain: f32,
     muted: bool,
     soloed: bool,
     current_gain: f32,
     target_gain: f32,
+    step: f32,
 }
 
 /// Mixes a fixed set of tracks. All storage is allocated in `new`.
-pub struct Mixer {
+pub(crate) struct Mixer {
     tracks: Vec<Arc<AudioBuffer>>,
     states: Vec<TrackState>,
-    block_frames: usize,
+    ramp_frames: f32,
 }
 
 impl Mixer {
-    pub fn new(tracks: Vec<Arc<AudioBuffer>>) -> Self {
+    pub fn new(tracks: Vec<Arc<AudioBuffer>>, sample_rate: u32) -> Self {
         let states = tracks
             .iter()
             .map(|_| TrackState {
@@ -35,12 +37,13 @@ impl Mixer {
                 soloed: false,
                 current_gain: 1.0,
                 target_gain: 1.0,
+                step: 0.0,
             })
             .collect();
         Self {
             tracks,
             states,
-            block_frames: 0,
+            ramp_frames: fade_frames(sample_rate) as f32,
         }
     }
 
@@ -66,18 +69,35 @@ impl Mixer {
         }
     }
 
-    /// Starts a block of `frames`: each track ramps from its last target to its new one.
-    pub fn begin_block(&mut self, frames: usize) {
-        self.block_frames = frames;
+    /// Starts a block: a changed gain/mute/solo sets a new ramp of the fixed fade length.
+    pub fn begin_block(&mut self) {
         let any_solo = self.states.iter().any(|s| s.soloed);
         for state in &mut self.states {
-            state.current_gain = state.target_gain;
-            state.target_gain = effective_gain(state.gain, state.muted, state.soloed, any_solo);
+            let target = effective_gain(state.gain, state.muted, state.soloed, any_solo);
+            if target != state.target_gain {
+                state.target_gain = target;
+                state.step = (target - state.current_gain) / self.ramp_frames;
+            }
         }
     }
 
-    /// Mixed stereo sample at `source_frame`. Past a track's end it contributes silence.
-    pub fn frame(&self, index_in_block: usize, source_frame: u64) -> (f32, f32) {
+    /// Moves every ramping gain one frame toward its target; call once per output frame.
+    pub fn advance(&mut self) {
+        for s in &mut self.states {
+            if s.current_gain == s.target_gain {
+                continue;
+            }
+            s.current_gain += s.step;
+            if (s.step > 0.0 && s.current_gain >= s.target_gain)
+                || (s.step < 0.0 && s.current_gain <= s.target_gain)
+            {
+                s.current_gain = s.target_gain;
+            }
+        }
+    }
+
+    /// Mixed stereo sample at `source_frame` with the current gains. Past a track's end it contributes silence.
+    pub fn frame(&self, source_frame: u64) -> (f32, f32) {
         let Ok(index) = usize::try_from(source_frame) else {
             return (0.0, 0.0);
         };
@@ -85,12 +105,7 @@ impl Mixer {
             .iter()
             .zip(&self.states)
             .fold((0.0, 0.0), |(l, r), (track, state)| {
-                let gain = ramp(
-                    state.current_gain,
-                    state.target_gain,
-                    index_in_block,
-                    self.block_frames,
-                );
+                let gain = state.current_gain;
                 let left = track.left.get(index).copied().unwrap_or(0.0);
                 let right = track.right.get(index).copied().unwrap_or(0.0);
                 (l + left * gain, r + right * gain)
@@ -101,14 +116,6 @@ impl Mixer {
     pub fn length(&self) -> u64 {
         self.tracks.iter().map(|t| t.frames()).max().unwrap_or(0)
     }
-}
-
-/// Linear ramp from `current` to `target`, reaching `target` on the block's last frame.
-fn ramp(current: f32, target: f32, index_in_block: usize, frames: usize) -> f32 {
-    if frames == 0 {
-        return target;
-    }
-    current + (target - current) * (index_in_block + 1) as f32 / frames as f32
 }
 
 /// Gain a track contributes: mute wins over solo, and solo silences unsoloed tracks.
@@ -132,8 +139,16 @@ mod tests {
         })
     }
 
+    /// Runs the ramps to completion.
+    fn settle(mixer: &mut Mixer) {
+        mixer.begin_block();
+        for _ in 0..300 {
+            mixer.advance();
+        }
+    }
+
     fn two_tracks() -> Mixer {
-        Mixer::new(vec![track(0.1, 1000), track(0.2, 1000)])
+        Mixer::new(vec![track(0.1, 1000), track(0.2, 1000)], 48_000)
     }
 
     fn assert_close(actual: (f32, f32), expected: (f32, f32)) {
@@ -150,27 +165,24 @@ mod tests {
     #[test]
     fn mixes_tracks_by_sum() {
         let mut mixer = two_tracks();
-        mixer.begin_block(64);
-        mixer.begin_block(64);
-        assert_close(mixer.frame(0, 0), (0.3, 0.3));
+        settle(&mut mixer);
+        assert_close(mixer.frame(0), (0.3, 0.3));
     }
 
     #[test]
     fn mute_silences_track() {
         let mut mixer = two_tracks();
         mixer.set_mute(1, true);
-        mixer.begin_block(64);
-        mixer.begin_block(64);
-        assert_close(mixer.frame(0, 0), (0.1, 0.1));
+        settle(&mut mixer);
+        assert_close(mixer.frame(0), (0.1, 0.1));
     }
 
     #[test]
     fn solo_plays_only_soloed_tracks() {
         let mut mixer = two_tracks();
         mixer.set_solo(1, true);
-        mixer.begin_block(64);
-        mixer.begin_block(64);
-        assert_close(mixer.frame(0, 0), (0.2, 0.2));
+        settle(&mut mixer);
+        assert_close(mixer.frame(0), (0.2, 0.2));
     }
 
     #[test]
@@ -178,31 +190,27 @@ mod tests {
         let mut mixer = two_tracks();
         mixer.set_solo(1, true);
         mixer.set_mute(1, true);
-        mixer.begin_block(64);
-        mixer.begin_block(64);
-        assert_close(mixer.frame(0, 0), (0.0, 0.0));
+        settle(&mut mixer);
+        assert_close(mixer.frame(0), (0.0, 0.0));
     }
 
     #[test]
     fn gain_scales_track() {
         let mut mixer = two_tracks();
         mixer.set_gain(0, 2.0);
-        mixer.begin_block(64);
-        mixer.begin_block(64);
-        assert_close(mixer.frame(0, 0), (0.4, 0.4));
+        settle(&mut mixer);
+        assert_close(mixer.frame(0), (0.4, 0.4));
 
         mixer.set_gain(0, 9.0);
-        mixer.begin_block(64);
-        mixer.begin_block(64);
-        assert_close(mixer.frame(0, 0), (2.0 * 0.1 + 0.2, 2.0 * 0.1 + 0.2));
+        settle(&mut mixer);
+        assert_close(mixer.frame(0), (2.0 * 0.1 + 0.2, 2.0 * 0.1 + 0.2));
     }
 
     #[test]
     fn shorter_track_reads_as_silence() {
-        let mut mixer = Mixer::new(vec![track(0.1, 10), track(0.2, 5)]);
-        mixer.begin_block(64);
-        mixer.begin_block(64);
-        assert_close(mixer.frame(0, 7), (0.1, 0.1));
+        let mut mixer = Mixer::new(vec![track(0.1, 10), track(0.2, 5)], 48_000);
+        settle(&mut mixer);
+        assert_close(mixer.frame(7), (0.1, 0.1));
         assert_eq!(mixer.length(), 10);
     }
 
@@ -212,52 +220,56 @@ mod tests {
         mixer.set_gain(99, 0.0);
         mixer.set_mute(99, true);
         mixer.set_solo(99, true);
-        mixer.begin_block(64);
-        mixer.begin_block(64);
-        assert_close(mixer.frame(0, 0), (0.3, 0.3));
-    }
-
-    /// Left-channel gain of a track whose samples are all 1.0.
-    fn gain_at(mixer: &Mixer, index: usize) -> f32 {
-        mixer.frame(index, 0).0
+        settle(&mut mixer);
+        assert_close(mixer.frame(0), (0.3, 0.3));
     }
 
     fn assert_near(actual: f32, expected: f32) {
-        assert!((actual - expected).abs() < 1e-5, "{actual} != {expected}");
+        assert!((actual - expected).abs() < 1e-4, "{actual} != {expected}");
+    }
+
+    /// Left-channel gain of a track whose samples are all 1.0.
+    fn gain_now(mixer: &Mixer) -> f32 {
+        mixer.frame(0).0
     }
 
     #[test]
-    fn gain_change_ramps_over_one_block() {
-        let mut mixer = Mixer::new(vec![track(1.0, 1000)]);
-        mixer.begin_block(100);
+    fn gain_ramp_is_fixed_5ms_across_small_blocks() {
+        let mut mixer = Mixer::new(vec![track(1.0, 1000)], 48_000);
+        mixer.begin_block();
         mixer.set_gain(0, 0.0);
-        mixer.begin_block(100);
-        assert_near(gain_at(&mixer, 0), 0.99);
-        assert_near(gain_at(&mixer, 49), 0.5);
-        assert_near(gain_at(&mixer, 99), 0.0);
-
-        mixer.begin_block(100);
-        for index in 0..100 {
-            assert_near(gain_at(&mixer, index), 0.0);
+        // 240 frames = 5 ms at 48 kHz, delivered in 64-frame blocks.
+        let mut seen = Vec::new();
+        for _ in 0..4 {
+            mixer.begin_block();
+            for _ in 0..64 {
+                mixer.advance();
+                seen.push(gain_now(&mixer));
+            }
         }
+        assert_near(seen[119], 0.5);
+        assert_near(seen[239], 0.0);
+        assert!(seen.windows(2).all(|w| w[1] <= w[0]));
+        assert_near(seen[255], 0.0);
     }
 
     #[test]
     fn mute_ramps_too() {
-        let mut mixer = Mixer::new(vec![track(1.0, 1000)]);
-        mixer.begin_block(100);
+        let mut mixer = Mixer::new(vec![track(1.0, 1000)], 48_000);
+        mixer.begin_block();
         mixer.set_mute(0, true);
-        mixer.begin_block(100);
-        assert_near(gain_at(&mixer, 49), 0.5);
-        assert_near(gain_at(&mixer, 99), 0.0);
+        mixer.begin_block();
+        for _ in 0..120 {
+            mixer.advance();
+        }
+        assert_near(gain_now(&mixer), 0.5);
     }
 
     #[test]
     fn nan_gain_is_ignored() {
         let mut mixer = two_tracks();
         mixer.set_gain(0, f32::NAN);
-        mixer.begin_block(64);
-        mixer.begin_block(64);
-        assert_close(mixer.frame(0, 0), (0.3, 0.3));
+        settle(&mut mixer);
+        assert_close(mixer.frame(0), (0.3, 0.3));
     }
 }

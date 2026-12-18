@@ -4,19 +4,21 @@ use crate::command::{Direction, LoopRegion, PlayState};
 
 /// Why a loop region was rejected.
 #[derive(Debug, PartialEq, Eq)]
-pub enum LoopError {
+pub(crate) enum LoopError {
     /// The region is empty once clamped to the track length.
     Empty,
 }
 
 /// Tracks play state and position (in frames) over a track of fixed length.
 #[derive(Debug)]
-pub struct Transport {
+pub(crate) struct Transport {
     length: u64,
     position: u64,
     state: PlayState,
     direction: Direction,
     loop_region: Option<LoopRegion>,
+    /// True once the loop has wrapped, so only then does its leading edge fade in.
+    wrapped: bool,
 }
 
 impl Transport {
@@ -28,6 +30,7 @@ impl Transport {
             state: PlayState::Stopped,
             direction: Direction::Forward,
             loop_region: None,
+            wrapped: false,
         }
     }
 
@@ -54,6 +57,7 @@ impl Transport {
     /// Sets or clears (`None`) the loop. `end` is clamped to the track length;
     /// an empty result is rejected and leaves the current loop unchanged.
     pub fn set_loop(&mut self, region: Option<LoopRegion>) -> Result<(), LoopError> {
+        self.wrapped = false;
         let Some(region) = region else {
             self.loop_region = None;
             return Ok(());
@@ -87,12 +91,18 @@ impl Transport {
     /// Stops and rewinds to the loop start, or to frame 0 without a loop.
     pub fn stop(&mut self) {
         self.state = PlayState::Stopped;
+        self.wrapped = false;
         self.position = self.loop_region.map_or(0, |region| region.start);
     }
 
     /// Moves the position to `frame`, clamped to the track length.
     pub fn seek(&mut self, frame: u64) {
         self.position = frame.min(self.length);
+        self.wrapped = false;
+    }
+
+    pub fn wrapped(&self) -> bool {
+        self.wrapped
     }
 
     /// Returns the frame to read now and advances by one, or `None` unless playing.
@@ -120,6 +130,7 @@ impl Transport {
             && self.position == region.end
         {
             self.position = region.start;
+            self.wrapped = true;
             return Some(frame);
         }
         if self.position == self.length {
@@ -140,6 +151,7 @@ impl Transport {
             && frame == region.start
         {
             self.position = region.end;
+            self.wrapped = true;
             return Some(frame);
         }
         if frame == 0 {
@@ -157,20 +169,39 @@ impl Transport {
     }
 }
 
-/// Length of the anti-click fade at each loop edge, in milliseconds.
-pub const LOOP_FADE_MS: u32 = 5;
+/// Length of every anti-click fade (loop edges, declick, gain ramps), in milliseconds.
+pub(crate) const LOOP_FADE_MS: u32 = 5;
 
-/// Gain in `0.0..=1.0` for `frame`, ramping up after the loop start and down before its end.
-/// Frames outside the region, or a zero fade, get 1.0.
-pub fn loop_edge_gain(frame: u64, region: LoopRegion, fade_frames: u64) -> f32 {
+/// Fade length in frames at `sample_rate`, at least 1.
+pub(crate) fn fade_frames(sample_rate: u32) -> u32 {
+    (sample_rate * LOOP_FADE_MS / 1000).max(1)
+}
+
+/// Gain in `0.0..=1.0` for `frame`, ramping up after the loop start (if `rise`) and down
+/// before its end (if `fall`). Frames outside the region, or a zero fade, get 1.0.
+pub(crate) fn loop_edge_gain(
+    frame: u64,
+    region: LoopRegion,
+    fade_frames: u64,
+    rise: bool,
+    fall: bool,
+) -> f32 {
     let len = region.end.saturating_sub(region.start);
     let fade = fade_frames.min(len / 2);
     if fade == 0 || frame < region.start || frame >= region.end {
         return 1.0;
     }
-    let rise = (frame - region.start) as f32 / fade as f32;
-    let fall = (region.end - frame) as f32 / fade as f32;
-    rise.min(fall).min(1.0)
+    let up = if rise {
+        (frame - region.start) as f32 / fade as f32
+    } else {
+        1.0
+    };
+    let down = if fall {
+        (region.end - frame) as f32 / fade as f32
+    } else {
+        1.0
+    };
+    up.min(down).min(1.0)
 }
 
 #[cfg(test)]
@@ -437,11 +468,36 @@ mod tests {
             start: 100,
             end: 200,
         };
-        assert_eq!(loop_edge_gain(100, region, 10), 0.0);
-        assert_eq!(loop_edge_gain(105, region, 10), 0.5);
-        assert_eq!(loop_edge_gain(110, region, 10), 1.0);
-        assert_eq!(loop_edge_gain(195, region, 10), 0.5);
-        assert_eq!(loop_edge_gain(150, region, 10), 1.0);
+        assert_eq!(loop_edge_gain(100, region, 10, true, true), 0.0);
+        assert_eq!(loop_edge_gain(105, region, 10, true, true), 0.5);
+        assert_eq!(loop_edge_gain(110, region, 10, true, true), 1.0);
+        assert_eq!(loop_edge_gain(195, region, 10, true, true), 0.5);
+        assert_eq!(loop_edge_gain(150, region, 10, true, true), 1.0);
+    }
+
+    #[test]
+    fn loop_edge_gain_can_skip_an_edge() {
+        let region = LoopRegion {
+            start: 100,
+            end: 200,
+        };
+        assert_eq!(loop_edge_gain(100, region, 10, false, true), 1.0);
+        assert_eq!(loop_edge_gain(195, region, 10, false, true), 0.5);
+        assert_eq!(loop_edge_gain(195, region, 10, true, false), 1.0);
+    }
+
+    #[test]
+    fn wrapped_is_set_by_a_wrap_and_cleared_by_seek() {
+        let mut t = Transport::new(100);
+        t.set_loop(Some(LoopRegion { start: 10, end: 20 })).unwrap();
+        t.seek(18);
+        t.play();
+        t.next_frame();
+        assert!(!t.wrapped());
+        t.next_frame();
+        assert!(t.wrapped());
+        t.seek(18);
+        assert!(!t.wrapped());
     }
 
     #[test]
@@ -450,8 +506,8 @@ mod tests {
             start: 100,
             end: 110,
         };
-        assert_eq!(loop_edge_gain(105, region, 10), 1.0);
-        assert_eq!(loop_edge_gain(100, region, 10), 0.0);
+        assert_eq!(loop_edge_gain(105, region, 10, true, true), 1.0);
+        assert_eq!(loop_edge_gain(100, region, 10, true, true), 0.0);
     }
 
     #[test]
@@ -460,8 +516,8 @@ mod tests {
             start: 100,
             end: 200,
         };
-        assert_eq!(loop_edge_gain(50, region, 10), 1.0);
-        assert_eq!(loop_edge_gain(200, region, 10), 1.0);
+        assert_eq!(loop_edge_gain(50, region, 10, true, true), 1.0);
+        assert_eq!(loop_edge_gain(200, region, 10, true, true), 1.0);
     }
 
     #[test]
@@ -470,6 +526,6 @@ mod tests {
             start: 100,
             end: 200,
         };
-        assert_eq!(loop_edge_gain(100, region, 0), 1.0);
+        assert_eq!(loop_edge_gain(100, region, 0, true, true), 1.0);
     }
 }
